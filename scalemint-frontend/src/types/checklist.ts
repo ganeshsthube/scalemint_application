@@ -1,0 +1,16 @@
+export type ResponsibleParty = 'ADMIN' | 'EMPLOYEE' | 'CLIENT';
+export type ItemStatus = 'PENDING' | 'DONE';
+export type StepType = 'GENERIC' | 'CALL' | 'CONTRACT' | 'INTAKE_FORM' | 'CLIENT_CONFIRMATION';
+
+export interface ChecklistItem {
+  id: string;
+  workspaceId: string;
+  itemName: string;
+  description: string | null;
+  sortOrder: number;
+  stepType: StepType;
+  responsibleParty: ResponsibleParty;
+  status: ItemStatus;
+  completedAt: string | null;
+  completedByName: string | null;
+}

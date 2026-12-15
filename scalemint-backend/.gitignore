@@ -1,0 +1,10 @@
+target/
+.idea/
+*.iml
+.vscode/
+*.log
+.env
+.env.*
+!.env.example
+uploads/
+secrets/

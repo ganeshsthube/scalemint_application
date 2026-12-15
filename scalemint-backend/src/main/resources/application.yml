@@ -1,0 +1,49 @@
+spring:
+  config:
+    import: optional:file:.env[.properties]
+  application:
+    name: scalemint-backend
+  datasource:
+    url: jdbc:postgresql://localhost:5432/scalemint
+    username: ${DB_USERNAME:scalemint_app}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+  threads:
+    virtual:
+      enabled: true
+  servlet:
+    multipart:
+      max-file-size: 15MB
+      max-request-size: 15MB
+
+server:
+  port: ${SERVER_PORT:8080}
+
+app:
+  upload-dir: ${UPLOAD_DIR:./uploads}
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}
+
+jwt:
+  # No fallback on purpose - a default here would silently let the app boot with a
+  # publicly-known signing key, letting anyone forge valid admin tokens.
+  secret: ${JWT_SECRET}
+  expiration-ms: 86400000
+
+admin:
+  seed:
+    email: ${ADMIN_SEED_EMAIL:admin@scalemintmedia.com}
+    password: ${ADMIN_SEED_PASSWORD:}
+
+resend:
+  api-key: ${RESEND_API_KEY:}
+  from-email: ${RESEND_FROM_EMAIL:onboarding@resend.dev}
+
+scalemint:
+  scheduling:
+    enabled: ${SCALEMINT_SCHEDULING_ENABLED:true}

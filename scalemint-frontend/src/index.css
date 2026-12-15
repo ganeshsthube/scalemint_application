@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --navy-950: #070e1b;
+  --navy-900: #0b1930;
+  --navy-800: #122343;
+  --navy-700: #1a3158;
+  --gold-300: #e8d9b0;
+  --gold-400: #d4b872;
+  --gold-500: #c3a158;
+  --gold-600: #a8863e;
+  --ivory: #f8f6f0;
+  --ivory-dim: #f1ede3;
+}
+
+body {
+  margin: 0;
+  font-family: 'DM Sans', system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+
+.font-display {
+  font-family: 'Playfair Display', Georgia, serif;
+}
+
+#root {
+  min-height: 100svh;
+}
+
+@keyframes orb-float {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+  }
+  33% {
+    transform: translate(3%, -4%) scale(1.08);
+  }
+  66% {
+    transform: translate(-3%, 3%) scale(0.95);
+  }
+}
+
+.animate-orb {
+  animation: orb-float 18s ease-in-out infinite;
+}
+
+.bg-grid-gold {
+  background-image:
+    linear-gradient(to right, rgba(212, 184, 114, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(212, 184, 114, 0.08) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+.text-gradient-gold {
+  background: linear-gradient(120deg, var(--gold-300) 0%, var(--gold-500) 50%, var(--gold-300) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

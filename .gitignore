@@ -1,0 +1,27 @@
+# Local secrets and machine-specific configuration
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Generated frontend/backend output and local dependencies
+scalemint-frontend/node_modules/
+scalemint-frontend/dist/
+scalemint-backend/target/
+.maven-repository/
+
+# Client uploads and local database backups must never be committed
+scalemint-backend/uploads/
+scalemint-backend/secrets/
+*.dump
+*.dump.gz
+*.sql.gz
+
+# Editor and operating-system files
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store

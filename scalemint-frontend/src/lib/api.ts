@@ -1,0 +1,64 @@
+import axios from 'axios';
+import { loginPath } from './loginNavigation';
+import { AUTH_TOKEN_KEY, clearStoredAuth } from './authStorage';
+
+export const api = axios.create({
+  baseURL: '/api',
+});
+
+export interface CollectionPage<T> {
+  items: T[];
+  page: number;
+  size: number;
+  total: number;
+  totalPages: number;
+}
+
+export async function getAll<T>(url: string): Promise<T[]> {
+  const size = 100;
+  const first = (await api.get<CollectionPage<T> | T[]>(url, { params: { page: 0, size } })).data;
+  if (Array.isArray(first)) return first;
+
+  const items = [...first.items];
+  for (let page = 1; page < first.totalPages; page++) {
+    const result = await api.get<CollectionPage<T>>(url, { params: { page, size } });
+    items.push(...result.data.items);
+  }
+  return items;
+}
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => {
+    // Sliding expiration: the backend renews the token on every authenticated request, so an
+    // active user never hits the expiry - pick up the refreshed one each time.
+    const refreshedToken = response.headers['x-refreshed-token'];
+    const currentToken = localStorage.getItem(AUTH_TOKEN_KEY);
+    if (refreshedToken && currentToken && response.config.headers.get('Authorization') === `Bearer ${currentToken}`) {
+      localStorage.setItem(AUTH_TOKEN_KEY, refreshedToken);
+    }
+    return response;
+  },
+  (error) => {
+    if (error.response?.status === 401 && error.config?.url !== '/auth/login') {
+      const currentToken = localStorage.getItem(AUTH_TOKEN_KEY);
+      const requestAuth = error.config?.headers?.get('Authorization') ?? null;
+      if (requestAuth !== (currentToken ? `Bearer ${currentToken}` : null)) {
+        return Promise.reject(error);
+      }
+      clearStoredAuth();
+      const { pathname, search, hash } = window.location;
+      if (pathname !== '/login') {
+        window.location.replace(loginPath(pathname + search + hash));
+      }
+    }
+    return Promise.reject(error);
+  }
+);

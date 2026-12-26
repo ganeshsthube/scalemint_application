@@ -11,6 +11,7 @@ scalemint-frontend/node_modules/
 scalemint-frontend/dist/
 scalemint-backend/target/
 .maven-repository/
+.backend-runtime/
 
 # Client uploads and local database backups must never be committed
 scalemint-backend/uploads/

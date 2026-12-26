@@ -193,7 +193,7 @@ export function WorkspaceProfilePage() {
       {workspace && (
         <>
           {isAdmin ? (
-            <form onSubmit={handleInfoSubmit} className="mb-8 space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+            <form onSubmit={handleInfoSubmit} autoComplete="on" className="mb-8 space-y-3 rounded-lg border border-gray-200 bg-white p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Business Info</p>
               <div>
                 <label className="mb-1 block text-xs text-gray-500">Business name</label>
@@ -257,6 +257,8 @@ export function WorkspaceProfilePage() {
                 <label className="mb-1 block text-xs text-gray-500">Contact name</label>
                 <input
                   type="text"
+                  name="name"
+                  autoComplete="name"
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-500 focus:outline-none"
@@ -267,8 +269,12 @@ export function WorkspaceProfilePage() {
                   <label className="mb-1 block text-xs text-gray-500">Contact email</label>
                   <input
                     type="email"
+                    name="email"
+                    autoComplete="email"
                     value={contactEmail}
                     onChange={(e) => setContactEmail(e.target.value)}
+                    onInput={(e) => setContactEmail(e.currentTarget.value)}
+                    onBlur={(e) => setContactEmail(e.currentTarget.value)}
                     placeholder="Used for lead notifications"
                     className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-500 focus:outline-none"
                   />

@@ -4,7 +4,7 @@ spring:
   application:
     name: scalemint-backend
   datasource:
-    url: jdbc:postgresql://localhost:5432/scalemint
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/scalemint}
     username: ${DB_USERNAME:scalemint_app}
     password: ${DB_PASSWORD}
   jpa:

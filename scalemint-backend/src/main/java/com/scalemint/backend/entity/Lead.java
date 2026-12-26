@@ -8,6 +8,9 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.Map;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "leads", uniqueConstraints = @UniqueConstraint(
@@ -64,9 +67,8 @@ public class Lead {
     @Builder.Default
     private LeadStage stage = LeadStage.NEW;
 
-    // Set exactly once, the first time stage moves away from NEW - used for speed-to-lead
-    // analytics. Null for leads never yet contacted, and for leads that existed before this
-    // field was introduced (no way to recover that timestamp retroactively).
+    // Set on the first logged contact attempt (or, for legacy use, first stage transition) -
+    // used for speed-to-lead analytics. Existing historical values cannot be recovered.
     private LocalDateTime firstContactedAt;
 
     // The premium/commission value once this lead is WON - captured separately from the stage
@@ -89,6 +91,9 @@ public class Lead {
     // rendered in their own local timezone.
     private java.time.Instant followUpAt;
 
+    // Reset whenever the scheduled follow-up changes so each newly scheduled reminder can fire once.
+    private java.time.Instant followUpReminderSentAt;
+
     @CreationTimestamp
     private LocalDateTime createdAt;
 
@@ -104,12 +109,35 @@ public class Lead {
     private String currentlyInsured;
     private String purchaseTimeline;
 
+    // Source-specific answers and attribution that do not fit the current canonical fields.
+    // Kept separately so intake adapters can preserve information without adding columns for
+    // every client's Meta form wording.
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "custom_fields", columnDefinition = "jsonb", nullable = false)
+    @Builder.Default
+    private Map<String, String> customFields = Map.of();
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "attribution", columnDefinition = "jsonb", nullable = false)
+    @Builder.Default
+    private Map<String, String> attribution = Map.of();
+
     @Enumerated(EnumType.STRING)
     @Builder.Default
     private QualityFlag qualityFlag = QualityFlag.NEEDS_REVIEW;
 
     public enum LeadSource {
-        META, GOOGLE, WEBSITE
+        META("Meta instant form"), GOOGLE("Google"), WEBSITE("Website"), MANUAL("Manual");
+
+        private final String label;
+
+        LeadSource(String label) {
+            this.label = label;
+        }
+
+        public String getLabel() {
+            return label;
+        }
     }
 
     public enum LeadStage {

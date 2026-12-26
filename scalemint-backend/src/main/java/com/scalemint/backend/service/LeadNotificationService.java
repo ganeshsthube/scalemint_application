@@ -129,6 +129,19 @@ public class LeadNotificationService {
         }
     }
 
+    /** Send one email for a CSV import instead of one message per row. */
+    public void notifyImmediately(List<Lead> leads) {
+        if (resendApiKey == null || resendApiKey.isBlank()) {
+            log.info("RESEND_API_KEY not configured - skipping imported lead notification");
+            return;
+        }
+        if (leads == null || leads.isEmpty()) return;
+
+        Map<BusinessWorkspace, List<Lead>> byWorkspace = leads.stream()
+                .collect(Collectors.groupingBy(Lead::getWorkspace));
+        byWorkspace.forEach(this::sendDigestForWorkspace);
+    }
+
     @org.springframework.transaction.annotation.Transactional(
             propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void notifyAfterIntake(java.util.UUID leadId) {

@@ -19,6 +19,7 @@ public class UserPrincipal implements UserDetails {
     private final User.Role role;
     private final String roleName;
     private final UUID workspaceId;
+    private final boolean enabled;
 
     public UserPrincipal(User user) {
         this.id = user.getId();
@@ -29,6 +30,7 @@ public class UserPrincipal implements UserDetails {
                 ? user.getRole().name().replace('_', ' ')
                 : user.getEmployeeRoleDefinition().getName();
         this.workspaceId = user.getWorkspace() != null ? user.getWorkspace().getId() : null;
+        this.enabled = user.isEnabled();
     }
 
     @Override
@@ -63,6 +65,6 @@ public class UserPrincipal implements UserDetails {
 
     @Override
     public boolean isEnabled() {
-        return true;
+        return enabled;
     }
 }

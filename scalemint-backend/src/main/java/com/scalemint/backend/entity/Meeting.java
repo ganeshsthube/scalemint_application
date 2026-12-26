@@ -42,6 +42,19 @@ public class Meeting {
     @Column(nullable = false)
     private String timezone;
 
+    @Column(name = "duration_minutes", nullable = false)
+    @Builder.Default
+    private int durationMinutes = 60;
+
+    @Column(name = "invitation_sequence", nullable = false)
+    @Builder.Default
+    private int invitationSequence = 0;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "last_invitation_action", nullable = false)
+    @Builder.Default
+    private InvitationAction lastInvitationAction = InvitationAction.REQUEST;
+
     // Set by the admin when scheduling - the Meet/Zoom/etc. URL everyone on the call will use
     private String meetingLink;
 
@@ -60,5 +73,9 @@ public class Meeting {
 
     public enum MeetingStatus {
         SCHEDULED, COMPLETED, CANCELLED, RESCHEDULED, NO_SHOW
+    }
+
+    public enum InvitationAction {
+        REQUEST, UPDATE, CANCEL
     }
 }

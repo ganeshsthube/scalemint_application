@@ -80,6 +80,7 @@ public class EmployeeService {
                 .filter(this::isEmployee)
                 .orElseThrow(() -> new EntityNotFoundException("Employee not found: " + id));
         employee.setPasswordHash(passwordEncoder.encode(newPassword));
+        employee.setCredentialsChangedAt(java.time.Instant.now());
         userRepository.save(employee);
     }
 

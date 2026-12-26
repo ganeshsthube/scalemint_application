@@ -15,20 +15,11 @@ const partyLabel: Record<ChecklistItem['responsibleParty'], string> = {
 
 export function ChecklistFlow({ items, workspaceId }: ChecklistFlowProps) {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const completedCount = items.filter((item) => item.status === 'DONE').length;
   const currentIndex = items.findIndex((item) => item.status !== 'DONE');
 
   return (
     <>
       <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div>
-            <h3 className="text-base font-semibold text-slate-900">Onboarding checklist</h3>
-            <p className="mt-0.5 text-sm text-slate-500">Select a step to view details or update it.</p>
-          </div>
-          <span className="text-sm text-slate-600"><strong className="font-semibold text-slate-900">{completedCount}</strong> of {items.length} complete</span>
-        </header>
-
         <ol className="divide-y divide-slate-100">
           {items.map((item, index) => {
             const isDone = item.status === 'DONE';

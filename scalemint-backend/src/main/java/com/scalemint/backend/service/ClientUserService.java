@@ -59,6 +59,7 @@ public class ClientUserService {
         User clientUser = userRepository.findByWorkspaceIdAndRole(workspaceId, User.Role.CLIENT)
                 .orElseThrow(() -> new EntityNotFoundException("No client login exists for this workspace"));
         clientUser.setPasswordHash(passwordEncoder.encode(newPassword));
+        clientUser.setCredentialsChangedAt(java.time.Instant.now());
         userRepository.save(clientUser);
         emailService.sendNotice(clientUser.getEmail(), "Your ScaleMint password was changed",
                 "Password updated", "An administrator changed the password for your ScaleMint account. If you did not expect this, contact your ScaleMint representative.",

@@ -37,7 +37,13 @@ public class GoogleLeadSheetClient {
     }
 
     public boolean configured() {
-        return !credentialsFile.isBlank();
+        if (credentialsFile.isBlank()) return false;
+        try {
+            Path path = Path.of(credentialsFile);
+            return java.nio.file.Files.isRegularFile(path) && java.nio.file.Files.isReadable(path);
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     public JsonNode rows(String spreadsheetId, String tab, int from, int to) throws Exception {

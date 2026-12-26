@@ -2,40 +2,32 @@ package com.scalemint.backend.service;
 
 import com.scalemint.backend.dto.ClientIntakeFormResponse;
 import com.scalemint.backend.dto.UpdateClientIntakeFormRequest;
+import com.scalemint.backend.domain.ClientIntakeReadiness;
 import com.scalemint.backend.entity.BusinessWorkspace;
+import com.scalemint.backend.entity.ChecklistItem;
 import com.scalemint.backend.entity.ClientIntakeForm;
 import com.scalemint.backend.entity.User;
 import com.scalemint.backend.repository.BusinessWorkspaceRepository;
+import com.scalemint.backend.repository.ChecklistItemRepository;
 import com.scalemint.backend.repository.ClientIntakeFormRepository;
 import com.scalemint.backend.repository.WorkspaceAssignmentRepository;
 import com.scalemint.backend.security.UserPrincipal;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.List;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class ClientIntakeFormService {
 
-    private static final List<String> ALLOWED_LOGO_EXTENSIONS = List.of(".png", ".jpg", ".jpeg", ".webp");
-
     private final ClientIntakeFormRepository intakeFormRepository;
+    private final ChecklistItemRepository checklistItemRepository;
     private final BusinessWorkspaceRepository workspaceRepository;
     private final WorkspaceAssignmentRepository assignmentRepository;
-
-    @Value("${app.upload-dir}")
-    private String uploadDir;
 
     public ClientIntakeFormResponse getForWorkspace(UUID workspaceId) {
         assertCanAccessWorkspace(workspaceId);
@@ -124,33 +116,13 @@ public class ClientIntakeFormService {
         if (request.getGoogleScope() != null) form.setGoogleScope(blankToNull(request.getGoogleScope()));
         if (request.getAdsScope() != null) form.setAdsScope(blankToNull(request.getAdsScope()));
 
-        ClientIntakeForm saved = intakeFormRepository.save(form);
-        return new ClientIntakeFormResponse(saved);
-    }
-
-    public ClientIntakeFormResponse uploadLogo(UUID workspaceId, MultipartFile file) {
-        assertCanAccessWorkspace(workspaceId);
-        ClientIntakeForm form = getOrCreate(workspaceId);
-
-        String originalFilename = file.getOriginalFilename();
-        String extension = "";
-        if (originalFilename != null && originalFilename.contains(".")) {
-            extension = originalFilename.substring(originalFilename.lastIndexOf('.'));
-        }
-        if (!ALLOWED_LOGO_EXTENSIONS.contains(extension.toLowerCase())) {
-            throw new IllegalArgumentException("Logo must be an image file (.png, .jpg, .jpeg, .webp)");
-        }
-        String storedName = "logo-" + UUID.randomUUID() + extension;
-
-        try {
-            Path workspaceDir = Paths.get(uploadDir, workspaceId.toString());
-            Files.createDirectories(workspaceDir);
-            Path targetPath = workspaceDir.resolve(storedName);
-            file.transferTo(targetPath);
-            form.setLogoPath(targetPath.toString());
-            form.setLogoOriginalFileName(originalFilename);
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to store logo", e);
+        boolean clientInfoAlreadyCompleted = checklistItemRepository
+                .findByWorkspaceIdOrderBySortOrderAsc(workspaceId).stream()
+                .anyMatch(item -> "Client info collected".equals(item.getItemName())
+                        && item.getStatus() == ChecklistItem.ItemStatus.DONE);
+        if (clientInfoAlreadyCompleted
+                && !ClientIntakeReadiness.missingRequiredInformation(form).isEmpty()) {
+            throw new IllegalArgumentException("This client brief is marked complete. Replace required values instead of clearing them, or reopen the checklist step first.");
         }
 
         ClientIntakeForm saved = intakeFormRepository.save(form);

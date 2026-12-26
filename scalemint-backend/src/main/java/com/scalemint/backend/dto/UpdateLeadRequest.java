@@ -27,6 +27,7 @@ public class UpdateLeadRequest {
     // The premium/commission value once this lead is WON - entered separately, often after
     // the stage transition itself since the exact figure isn't always known immediately.
     private BigDecimal dealValue;
+    private boolean clearDealValue;
     // Why a lead was marked LOST - also entered separately from the transition itself.
     private Lead.LostReason lostReason;
 }

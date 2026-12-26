@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.time.Instant;
 import java.util.function.Function;
 
 @Service
@@ -46,6 +47,13 @@ public class JwtService {
     public boolean isTokenValid(String token, String expectedEmail) {
         String email = extractEmail(token);
         return email.equals(expectedEmail) && !isTokenExpired(token);
+    }
+
+    public boolean isTokenValid(String token, String expectedEmail, Instant credentialsChangedAt) {
+        if (!isTokenValid(token, expectedEmail)) return false;
+        if (credentialsChangedAt == null) return true;
+        Date issuedAt = extractClaim(token, Claims::getIssuedAt);
+        return issuedAt != null && !issuedAt.toInstant().isBefore(credentialsChangedAt);
     }
 
     private boolean isTokenExpired(String token) {

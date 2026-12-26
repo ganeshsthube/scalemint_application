@@ -1,6 +1,7 @@
 package com.scalemint.backend.config;
 
 import com.scalemint.backend.security.JwtAuthFilter;
+import com.scalemint.backend.security.ClientTeamMemberAccessFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -18,6 +19,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -30,7 +32,16 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
+    private final ClientTeamMemberAccessFilter clientTeamMemberAccessFilter;
     private final UserDetailsService userDetailsService;
+
+    @Bean
+    public FilterRegistrationBean<ClientTeamMemberAccessFilter> clientTeamMemberFilterRegistration(
+            ClientTeamMemberAccessFilter filter) {
+        FilterRegistrationBean<ClientTeamMemberAccessFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false); // Run only inside Spring Security, after JWT authentication.
+        return registration;
+    }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -80,7 +91,8 @@ public class SecurityConfig {
                 response.getWriter().write("{\"error\":\"Unauthorized\"}");
             }))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/auth/**", "/api/health").permitAll()
+                .requestMatchers("/api/auth/**", "/api/health", "/api/health/**").permitAll()
+                .requestMatchers("/api/public/client-team-invitations/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/inquiries").permitAll()
                 .requestMatchers("/api/webhooks/**").permitAll()
                 // A thrown exception (e.g. ResponseStatusException) makes the servlet container
@@ -90,7 +102,8 @@ public class SecurityConfig {
                 .requestMatchers("/error").permitAll()
                 .anyRequest().authenticated())
             .authenticationProvider(authenticationProvider())
-            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(clientTeamMemberAccessFilter, JwtAuthFilter.class);
         return http.build();
     }
 }

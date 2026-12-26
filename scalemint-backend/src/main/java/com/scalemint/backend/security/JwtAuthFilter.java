@@ -46,7 +46,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             userRepository.findByEmail(email).ifPresent(user -> {
                 UserPrincipal principal = new UserPrincipal(user);
-                if (jwtService.isTokenValid(token, email)) {
+                if (user.isEnabled() && jwtService.isTokenValid(token, email, user.getCredentialsChangedAt())) {
                     UsernamePasswordAuthenticationToken authToken =
                             new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
                     authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

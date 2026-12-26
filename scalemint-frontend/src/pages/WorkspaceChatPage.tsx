@@ -81,7 +81,7 @@ export function WorkspaceChatPage({ embedded = false, workspaceId, participantId
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [imageError, setImageError] = useState('');
   const [peopleOpen, setPeopleOpen] = useState(false);
-  const [peoplePosition, setPeoplePosition] = useState({ top: 0, right: 12 });
+  const [peoplePosition, setPeoplePosition] = useState({ top: 0, left: 12, width: 288 });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -109,6 +109,7 @@ export function WorkspaceChatPage({ embedded = false, workspaceId, participantId
     enabled: Boolean(id || directPersonId), refetchInterval: 5000,
   });
   const sendMutation = useMutation({
+    meta: { silent: true },
     mutationFn: async (message: { body: string; mentionedUserIds: string[]; images: File[] }) => {
       const formData = new FormData();
       formData.append('message', new Blob([JSON.stringify({ body: message.body, mentionedUserIds: message.mentionedUserIds })], { type: 'application/json' }));
@@ -162,9 +163,21 @@ export function WorkspaceChatPage({ embedded = false, workspaceId, participantId
     function placeMenu() {
       const rect = peopleButtonRef.current?.getBoundingClientRect();
       if (!rect) return;
+      const viewportPadding = 12;
+      const menuWidth = Math.min(288, Math.max(0, window.innerWidth - viewportPadding * 2));
+      const menuHeight = peopleMenuRef.current?.getBoundingClientRect().height ?? 320;
+      const left = Math.max(viewportPadding, Math.min(
+        rect.right - menuWidth,
+        window.innerWidth - menuWidth - viewportPadding,
+      ));
+      const below = rect.bottom + 8;
+      const top = below + menuHeight <= window.innerHeight - viewportPadding
+        ? below
+        : Math.max(viewportPadding, rect.top - menuHeight - 8);
       setPeoplePosition({
-        top: Math.min(rect.bottom + 8, Math.max(12, window.innerHeight - 300)),
-        right: Math.max(12, window.innerWidth - rect.right),
+        top,
+        left,
+        width: menuWidth,
       });
     }
     function closeOnOutsideClick(event: PointerEvent) {
@@ -274,7 +287,7 @@ export function WorkspaceChatPage({ embedded = false, workspaceId, participantId
             </button>
             {peopleOpen && createPortal(
               <AnimatePresence>
-                <motion.div ref={peopleMenuRef} role="dialog" aria-label="People in this chat" initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4, scale: 0.98 }} transition={{ duration: 0.16 }} style={{ position: 'fixed', top: peoplePosition.top, right: peoplePosition.right, zIndex: 10000, width: 'min(18rem, calc(100vw - 24px))' }} className="origin-top-right overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl">
+                <motion.div ref={peopleMenuRef} role="dialog" aria-label="People in this chat" initial={{ opacity: 0, y: -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4, scale: 0.98 }} transition={{ duration: 0.16 }} style={{ position: 'fixed', top: peoplePosition.top, left: peoplePosition.left, zIndex: 10000, width: peoplePosition.width }} className="origin-top-left overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl">
                   <div className="border-b border-gray-100 px-4 py-3">
                     <p className="text-sm font-semibold text-gray-900">People in this chat</p>
                     <p className="mt-0.5 text-xs text-gray-500">Your client and assigned ScaleMint team</p>
@@ -326,12 +339,12 @@ export function WorkspaceChatPage({ embedded = false, workspaceId, participantId
             const showAuthor = !previous || previous.authorId !== message.authorId;
             return (
               <motion.div key={message.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }} className={showAuthor ? '' : '-mt-4'}>
-                <article className={`flex w-full min-w-0 items-end gap-2 ${own ? 'justify-end' : 'justify-start'}`}>
+                <article className={`flex w-full min-w-0 items-end gap-2 ${own ? 'justify-start' : 'flex-row-reverse justify-start'}`}>
                   {!own && <span className={`mb-1 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-gray-100 text-[9px] font-bold text-gray-600 ${showAuthor ? '' : 'invisible'}`}>{initials(message.authorName)}</span>}
-                  <div className={`flex min-w-0 max-w-[82%] flex-col ${own ? 'items-end' : 'items-start'}`}>
-                    {showAuthor && <p className={`mb-1 px-1 text-[11px] font-medium text-gray-600 ${own ? 'text-right' : ''}`}>{own ? 'You' : message.authorName}</p>}
-                    <div className={`flex max-w-full items-end gap-1.5 ${own ? 'flex-row-reverse' : ''}`}>
-                      <div className={`min-w-0 max-w-[min(72vw,34rem)] rounded-2xl px-3.5 py-2.5 text-sm leading-5 shadow-sm ${own ? 'rounded-br-md bg-[#d9fdd3] text-gray-900' : 'rounded-bl-md bg-white text-gray-800 ring-1 ring-gray-100'}`}>
+                  <div className={`flex min-w-0 max-w-[82%] flex-col ${own ? 'items-start' : 'items-end'}`}>
+                    {showAuthor && <p className={`mb-1 px-1 text-[11px] font-medium text-gray-600 ${own ? '' : 'text-right'}`}>{message.authorName}</p>}
+                    <div className={`flex max-w-full items-end gap-1.5 ${own ? '' : 'flex-row-reverse'}`}>
+                      <div className={`min-w-0 max-w-[min(72vw,34rem)] rounded-2xl px-3.5 py-2.5 text-sm leading-5 shadow-sm ${own ? 'rounded-bl-md bg-[#d9fdd3] text-gray-900' : 'rounded-br-md bg-white text-gray-800 ring-1 ring-gray-100'}`}>
                         {message.body?.trim() && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.body.trim()}</p>}
                         {(message.attachments ?? []).length > 0 && <div className={`mt-1 grid gap-2 ${message.attachments.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>{message.attachments.map((attachment) => <ChatImage key={attachment.id} attachment={attachment} />)}</div>}
                       </div>

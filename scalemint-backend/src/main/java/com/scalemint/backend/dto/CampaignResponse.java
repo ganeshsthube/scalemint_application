@@ -16,6 +16,7 @@ public class CampaignResponse {
     private final UUID workspaceId;
     private final String name;
     private final Lead.LeadSource source;
+    private final String sourceLabel;
     private final LocalDateTime createdAt;
     private final int leadCount;
     private final int wonCount;
@@ -30,6 +31,7 @@ public class CampaignResponse {
         this.workspaceId = campaign.getWorkspace().getId();
         this.name = campaign.getName();
         this.source = campaign.getSource();
+        this.sourceLabel = campaign.getSource().getLabel();
         this.createdAt = campaign.getCreatedAt();
         this.leadCount = leads.size();
         this.wonCount = (int) leads.stream().filter(l -> l.getStage() == Lead.LeadStage.WON).count();

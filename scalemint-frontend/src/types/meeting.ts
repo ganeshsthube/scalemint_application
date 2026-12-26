@@ -23,10 +23,24 @@ export interface Meeting {
   assignedUserName: string | null;
   scheduledAt: string;
   timezone: string;
+  durationMinutes: number;
   meetingLink: string | null;
+  invitationStatus: 'NOT_SENT' | 'SENT' | 'PARTIAL' | 'FAILED';
+  invitationFailureCount: number;
+  invitationRecipientCount: number;
   status: MeetingStatus;
   notes: string | null;
   outcome: string | null;
   checklistItemId: string | null;
   attendees: MeetingAttendee[];
+}
+
+export interface MeetingInvitationDelivery {
+  id: string;
+  recipientName: string | null;
+  recipientEmail: string;
+  status: 'PENDING' | 'SENT' | 'FAILED';
+  lastError: string | null;
+  attemptedAt: string | null;
+  sentAt: string | null;
 }

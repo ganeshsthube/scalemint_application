@@ -1,11 +1,14 @@
 package com.scalemint.backend.service;
 
 import com.scalemint.backend.dto.ChecklistItemResponse;
+import com.scalemint.backend.domain.ClientIntakeReadiness;
 import com.scalemint.backend.entity.BusinessWorkspace;
 import com.scalemint.backend.entity.ChecklistItem;
 import com.scalemint.backend.entity.User;
 import com.scalemint.backend.repository.BusinessWorkspaceRepository;
 import com.scalemint.backend.repository.ChecklistItemRepository;
+import com.scalemint.backend.repository.ChecklistStepCheckRepository;
+import com.scalemint.backend.repository.ClientIntakeFormRepository;
 import com.scalemint.backend.repository.ClientPaymentRepository;
 import com.scalemint.backend.repository.UserRepository;
 import com.scalemint.backend.repository.TrialRepository;
@@ -31,6 +34,8 @@ public class ChecklistItemService {
     private static final String TRIAL_STARTED_STEP = "Trial started";
 
     private final ChecklistItemRepository checklistItemRepository;
+    private final ChecklistStepCheckRepository checklistStepCheckRepository;
+    private final ClientIntakeFormRepository intakeFormRepository;
     private final ClientPaymentRepository clientPaymentRepository;
     private final BusinessWorkspaceRepository workspaceRepository;
     private final WorkspaceAssignmentRepository assignmentRepository;
@@ -73,12 +78,34 @@ public class ChecklistItemService {
         }
 
         if (newStatus == ChecklistItem.ItemStatus.DONE
+                && item.getStepType() == ChecklistItem.StepType.INTAKE_FORM) {
+            List<String> missing = intakeFormRepository.findByWorkspaceId(item.getWorkspace().getId())
+                    .map(ClientIntakeReadiness::missingRequiredInformation)
+                    .orElseGet(() -> ClientIntakeReadiness.missingRequiredInformation(null));
+            if (!missing.isEmpty()) {
+                throw new IllegalArgumentException("Complete the client brief before marking this step done: "
+                        + String.join(", ", missing));
+            }
+        }
+
+        if (newStatus == ChecklistItem.ItemStatus.DONE
                 && "First month payment received".equals(item.getItemName())
                 && clientPaymentRepository.findByWorkspaceIdAndMonthNumber(
                         item.getWorkspace().getId(), 1)
                 .filter(payment -> payment.getStatus() == com.scalemint.backend.entity.ClientPayment.PaymentStatus.RECEIVED)
                 .isEmpty()) {
             throw new IllegalArgumentException("Mark the Month 1 client payment as received first. This checklist step follows the payment record.");
+        }
+
+        if (newStatus == ChecklistItem.ItemStatus.DONE
+                && ("Pre-launch checks complete".equals(item.getItemName())
+                || "Lead follow-up plan confirmed".equals(item.getItemName()))) {
+            int requiredChecks = ChecklistStepCheckService.requiredCheckCount(item.getItemName());
+            List<com.scalemint.backend.entity.ChecklistStepCheck> savedChecks =
+                    checklistStepCheckRepository.findByChecklistItemId(item.getId());
+            if (savedChecks.size() != requiredChecks || savedChecks.stream().anyMatch(check -> !check.isChecked())) {
+                throw new IllegalArgumentException("Complete every detailed check in this milestone before marking it done.");
+            }
         }
 
         // Checklist dependencies are intentionally not enforced yet, so steps can be completed in any order.
@@ -89,10 +116,16 @@ public class ChecklistItemService {
                 && item.getResponsibleParty() == ChecklistItem.ResponsibleParty.EMPLOYEE;
         boolean mediaBuyerCanRecordTrial = role == User.Role.MEDIA_BUYER
                 && TRIAL_STARTED_STEP.equals(item.getItemName());
+        boolean mediaBuyerCanCompleteLaunchReadiness = role == User.Role.MEDIA_BUYER
+                && ("Pre-launch checks complete".equals(item.getItemName())
+                || "Lead follow-up plan confirmed".equals(item.getItemName()));
         boolean salesCloserCanCompleteIntake = role == User.Role.SALES_CLOSER
                 && item.getStepType() == ChecklistItem.StepType.INTAKE_FORM;
+        boolean clientCanCompleteIntake = role == User.Role.CLIENT
+                && item.getStepType() == ChecklistItem.StepType.INTAKE_FORM;
         if (role != User.Role.ADMIN && !clientCanConfirm && !assignedEmployeeCanComplete
-                && !mediaBuyerCanRecordTrial && !salesCloserCanCompleteIntake) {
+                && !mediaBuyerCanRecordTrial && !mediaBuyerCanCompleteLaunchReadiness
+                && !salesCloserCanCompleteIntake && !clientCanCompleteIntake) {
             throw new AccessDeniedException("Only ScaleMint admin can update this step's status");
         }
 
@@ -157,7 +190,7 @@ public class ChecklistItemService {
                 step(workspace, 1, "Sales call completed", "Strategy call held, services and pricing explained.",
                         BusinessWorkspace.LifecycleStage.CALL_COMPLETED, ChecklistItem.ResponsibleParty.ADMIN,
                         ChecklistItem.StepType.CALL),
-                step(workspace, 2, "Client info collected", "Business details, branding, and assets gathered for the website and Google presence.",
+                step(workspace, 2, "Client info collected", "Collect and confirm the business, service, website, and Google presence details the team needs to begin delivery.",
                         BusinessWorkspace.LifecycleStage.TRIAL_SETUP, ChecklistItem.ResponsibleParty.ADMIN,
                         ChecklistItem.StepType.INTAKE_FORM),
                 step(workspace, 3, "Website built", "Client website designed and published.",

@@ -25,4 +25,10 @@ public class CreateLeadRequest {
     private String notes;
     private String currentlyInsured;
     private String purchaseTimeline;
+    private java.time.Instant sourceSubmittedAt;
+    private String externalLeadId;
+    private String consentText;
+    private java.time.Instant consentTimestamp;
+    private java.util.Map<String, String> customFields;
+    private java.util.Map<String, String> attribution;
 }

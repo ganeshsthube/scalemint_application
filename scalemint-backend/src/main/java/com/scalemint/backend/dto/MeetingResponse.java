@@ -19,14 +19,19 @@ public class MeetingResponse {
     private final String assignedUserName;
     private final LocalDateTime scheduledAt;
     private final String timezone;
+    private final int durationMinutes;
     private final String meetingLink;
     private final Meeting.MeetingStatus status;
     private final String notes;
     private final String outcome;
     private final UUID checklistItemId;
+    private final String invitationStatus;
+    private final int invitationFailureCount;
+    private final int invitationRecipientCount;
     private final List<AttendeeInfo> attendees;
 
-    public MeetingResponse(Meeting meeting, List<MeetingAttendee> attendees) {
+    public MeetingResponse(Meeting meeting, List<MeetingAttendee> attendees, String invitationStatus,
+                           int invitationFailureCount, int invitationRecipientCount) {
         this.id = meeting.getId();
         this.workspaceId = meeting.getWorkspace().getId();
         this.workspaceName = meeting.getWorkspace().getBusinessName();
@@ -37,11 +42,15 @@ public class MeetingResponse {
                 : null;
         this.scheduledAt = meeting.getScheduledAt();
         this.timezone = meeting.getTimezone();
+        this.durationMinutes = meeting.getDurationMinutes();
         this.meetingLink = meeting.getMeetingLink();
         this.status = meeting.getStatus();
         this.notes = meeting.getNotes();
         this.outcome = meeting.getOutcome();
         this.checklistItemId = meeting.getChecklistItem() != null ? meeting.getChecklistItem().getId() : null;
+        this.invitationStatus = invitationStatus;
+        this.invitationFailureCount = invitationFailureCount;
+        this.invitationRecipientCount = invitationRecipientCount;
         this.attendees = attendees.stream().map(AttendeeInfo::new).collect(Collectors.toList());
     }
 

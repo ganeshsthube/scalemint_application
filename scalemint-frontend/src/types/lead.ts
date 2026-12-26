@@ -1,4 +1,11 @@
-export type LeadSource = 'META' | 'GOOGLE' | 'WEBSITE';
+// Source codes are supplied by the backend catalog so new sources do not require
+// a frontend release just to appear in source selectors.
+export type LeadSource = string;
+
+export interface LeadSourceOption {
+  value: LeadSource;
+  label: string;
+}
 
 export type QualityFlag = 'HIGH' | 'LOW' | 'NEEDS_REVIEW' | 'DUPLICATE' | 'INVALID_PHONE';
 
@@ -37,6 +44,7 @@ export interface Lead {
   phone: string | null;
   email: string | null;
   source: LeadSource;
+  sourceLabel: string;
   campaignName: string | null;
   campaignId: string | null;
   serviceLine: string | null;
@@ -54,6 +62,10 @@ export interface Lead {
   currentlyInsured: string | null;
   purchaseTimeline: string | null;
   qualityFlag: QualityFlag;
+  customFields?: Record<string, string>;
+  attribution?: Record<string, string>;
+  consentText?: string | null;
+  consentTimestamp?: string | null;
 }
 
 export interface CreateLeadInput {
@@ -67,6 +79,11 @@ export interface CreateLeadInput {
   notes?: string;
   currentlyInsured?: string;
   purchaseTimeline?: string;
+  consentText?: string;
+  sourceSubmittedAt?: string;
+  externalLeadId?: string;
+  customFields?: Record<string, string>;
+  attribution?: Record<string, string>;
 }
 
 export interface UpdateLeadInput {
@@ -76,6 +93,7 @@ export interface UpdateLeadInput {
   notes?: string;
   campaignName?: string;
   dealValue?: number;
+  clearDealValue?: boolean;
   lostReason?: LostReason;
   nextAction?: string;
   followUpAt?: string;
@@ -87,6 +105,18 @@ export interface LeadImportResult {
   duplicates: number;
   invalid: number;
   errors: string[];
+  customFieldsSaved: number;
+}
+
+export interface LeadCsvPreview {
+  headers: string[];
+  mappingFields: { key: string; label: string; canonical: boolean }[];
+  suggestedMappings: Record<string, string>;
+  sampleRows: Record<string, string>[];
+  unmappedHeaders: string[];
+  rowCount: number;
+  likelyDuplicateRows: number;
+  rowsMissingContact: number;
 }
 
 export const LEAD_STAGES: LeadStage[] = [

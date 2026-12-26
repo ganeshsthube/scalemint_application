@@ -265,7 +265,7 @@ public class ClientPaymentService {
             ClientPayment keeper = existingMonthOne.stream()
                     .filter(payment -> payment.getStatus() == ClientPayment.PaymentStatus.RECEIVED)
                     .findFirst()
-                    .orElse(existingMonthOne.getFirst());
+                    .orElse(existingMonthOne.get(0));
             existingMonthOne.stream()
                     .filter(payment -> !payment.getId().equals(keeper.getId()))
                     .filter(payment -> payment.getStatus() == ClientPayment.PaymentStatus.PENDING)

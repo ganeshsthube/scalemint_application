@@ -15,6 +15,7 @@ public class LeadResponse {
     private final String phone;
     private final String email;
     private final Lead.LeadSource source;
+    private final String sourceLabel;
     private final String campaignName;
     private final UUID campaignId;
     private final String serviceLine;
@@ -32,6 +33,10 @@ public class LeadResponse {
     private final String currentlyInsured;
     private final String purchaseTimeline;
     private final Lead.QualityFlag qualityFlag;
+    private final java.util.Map<String, String> customFields;
+    private final java.util.Map<String, String> attribution;
+    private final String consentText;
+    private final LocalDateTime consentTimestamp;
 
     public LeadResponse(Lead lead) {
         this.id = lead.getId();
@@ -40,6 +45,7 @@ public class LeadResponse {
         this.phone = lead.getPhone();
         this.email = lead.getEmail();
         this.source = lead.getSource();
+        this.sourceLabel = lead.getSource().getLabel();
         this.campaignName = lead.getCampaignName();
         this.campaignId = lead.getCampaign() != null ? lead.getCampaign().getId() : null;
         this.serviceLine = lead.getServiceLine();
@@ -57,5 +63,9 @@ public class LeadResponse {
         this.currentlyInsured = lead.getCurrentlyInsured();
         this.purchaseTimeline = lead.getPurchaseTimeline();
         this.qualityFlag = lead.getQualityFlag();
+        this.customFields = lead.getCustomFields() == null ? java.util.Map.of() : java.util.Map.copyOf(lead.getCustomFields());
+        this.attribution = lead.getAttribution() == null ? java.util.Map.of() : java.util.Map.copyOf(lead.getAttribution());
+        this.consentText = lead.getConsentText();
+        this.consentTimestamp = lead.getConsentTimestamp();
     }
 }

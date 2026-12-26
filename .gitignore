@@ -13,6 +13,10 @@ scalemint-backend/target/
 .maven-repository/
 .backend-runtime/
 
+# Local build checks and captured error output
+.build-check/
+*.err
+
 # Client uploads and local database backups must never be committed
 scalemint-backend/uploads/
 scalemint-backend/secrets/

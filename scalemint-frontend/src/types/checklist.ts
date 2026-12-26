@@ -14,3 +14,12 @@ export interface ChecklistItem {
   completedAt: string | null;
   completedByName: string | null;
 }
+
+export interface ChecklistStepCheck {
+  key: string;
+  label: string;
+  guidance: string;
+  checked: boolean;
+  updatedAt: string | null;
+  updatedByName: string | null;
+}

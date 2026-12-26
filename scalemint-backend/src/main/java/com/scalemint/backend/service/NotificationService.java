@@ -51,12 +51,20 @@ public class NotificationService {
         notificationRepository.deleteAll(notificationRepository.findByMeetingId(meetingId));
     }
 
-    // Admins see every notification system-wide (with who it was for); everyone else sees only their own.
+    // Admins see agency notifications system-wide, but chat alerts remain visible only to their recipient.
     public List<NotificationResponse> listForCurrentUser() {
         UserPrincipal principal = currentPrincipal();
         List<Notification> notifications = principal.getRole() == User.Role.ADMIN
                 ? notificationRepository.findAllByOrderByCreatedAtDesc()
                 : notificationRepository.findByRecipientIdOrderByCreatedAtDesc(principal.getId());
+        if (principal.getRole() == User.Role.ADMIN) {
+            // Chat messages are private to their intended recipients, even though admins
+            // can review other agency notifications.
+            notifications = notifications.stream()
+                    .filter(notification -> !isChatNotification(notification)
+                            || notification.getRecipient().getId().equals(principal.getId()))
+                    .toList();
+        }
         if (principal.getRole() != User.Role.ADMIN) {
             return notifications.stream().map(NotificationResponse::new).collect(Collectors.toList());
         }
@@ -74,6 +82,14 @@ public class NotificationService {
         Notification notification = notificationRepository.findById(notificationId)
                 .orElseThrow(() -> new EntityNotFoundException("Notification not found: " + notificationId));
         UserPrincipal principal = currentPrincipal();
+        if (principal.getRole() == User.Role.ADMIN && isChatNotification(notification)) {
+            if (!notification.getRecipient().getId().equals(principal.getId())) {
+                throw new AccessDeniedException("Chat notifications can only be changed by their recipient");
+            }
+            notification.setRead(true);
+            notificationRepository.save(notification);
+            return;
+        }
         if (principal.getRole() == User.Role.ADMIN && notification.getEventGroupId() != null) {
             List<Notification> eventCopies = notificationRepository.findByEventGroupId(notification.getEventGroupId());
             eventCopies.forEach(copy -> copy.setRead(true));
@@ -92,6 +108,13 @@ public class NotificationService {
         Notification notification = notificationRepository.findById(notificationId)
                 .orElseThrow(() -> new EntityNotFoundException("Notification not found: " + notificationId));
         UserPrincipal principal = currentPrincipal();
+        if (principal.getRole() == User.Role.ADMIN && isChatNotification(notification)) {
+            if (!notification.getRecipient().getId().equals(principal.getId())) {
+                throw new AccessDeniedException("Chat notifications can only be deleted by their recipient");
+            }
+            notificationRepository.delete(notification);
+            return;
+        }
         if (principal.getRole() == User.Role.ADMIN && notification.getEventGroupId() != null) {
             notificationRepository.deleteAll(notificationRepository.findByEventGroupId(notification.getEventGroupId()));
             return;
@@ -108,9 +131,23 @@ public class NotificationService {
         List<Notification> target = principal.getRole() == User.Role.ADMIN
                 ? notificationRepository.findAllByOrderByCreatedAtDesc()
                 : notificationRepository.findByRecipientIdOrderByCreatedAtDesc(principal.getId());
+        if (principal.getRole() == User.Role.ADMIN) {
+            target = target.stream()
+                    .filter(notification -> !isChatNotification(notification)
+                            || notification.getRecipient().getId().equals(principal.getId()))
+                    .toList();
+        }
         List<Notification> unread = target.stream().filter(n -> !n.isRead()).collect(Collectors.toList());
         unread.forEach(n -> n.setRead(true));
         notificationRepository.saveAll(unread);
+    }
+
+    private boolean isChatNotification(Notification notification) {
+        String link = notification.getLink();
+        String message = notification.getMessage() == null ? "" : notification.getMessage().toLowerCase();
+        if (link != null && (link.matches("^/chat/(direct|group)/[^/?#]+(?:[?#].*)?$")
+                || link.matches("^/workspaces/[^/?#]+/chat(?:[?#].*)?$"))) return true;
+        return message.contains("workspace chat") || message.startsWith("new message from ");
     }
 
     private UserPrincipal currentPrincipal() {

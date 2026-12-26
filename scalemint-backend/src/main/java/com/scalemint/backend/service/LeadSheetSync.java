@@ -9,10 +9,12 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.HashMap;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -23,23 +25,46 @@ public class LeadSheetSync {
     private final JdbcTemplate jdbc;
     private final GoogleLeadSheetClient google;
     private final LeadService leads;
+    private final LeadIntakeMappingService intakeMappings;
 
     @Value("${scalemint.scheduling.enabled:true}")
     private boolean schedulingEnabled;
 
     private static final String SELECT = """
-            SELECT workspace_id, spreadsheet_id, tab_name, next_row, skipped_rows, last_success, last_error
+            SELECT workspace_id, spreadsheet_id, tab_name, next_row, skipped_rows, last_attempt, last_success,
+                   last_imported, total_imported, last_duplicates, total_duplicates, last_skipped, last_error,
+                   last_mapped_fields, last_preserved_fields
             FROM lead_sheet_connections
             """;
 
-    public record Connection(UUID workspaceId, String spreadsheetId, String tabName, int nextRow,
-                             int skippedRows, OffsetDateTime lastSuccess, String lastError) {}
+    public enum Health { NOT_CONNECTED, CREDENTIALS_MISSING, AUTOMATIC_SYNC_PAUSED, WAITING_FOR_FIRST_SYNC, HEALTHY, STALE, ERROR }
 
-    public record Status(boolean credentialsConfigured, boolean automaticSync, Connection connection) {}
+    public record Connection(UUID workspaceId, String spreadsheetId, String tabName, int nextRow,
+                             int skippedRows, OffsetDateTime lastAttempt, OffsetDateTime lastSuccess,
+                             int lastImported, long totalImported, int lastDuplicates, long totalDuplicates,
+                             int lastSkipped, String lastError, List<String> mappedFields, List<String> preservedFields) {}
+
+    public record Status(boolean credentialsConfigured, boolean automaticSync, Health health, Connection connection) {}
+
+    @Value("${SCALEMINT_SHEETS_POLL_MS:30000}")
+    private long pollIntervalMs;
 
     public Status status(UUID workspaceId) {
         var connections = jdbc.query(SELECT + " WHERE workspace_id = ?", this::read, workspaceId);
-        return new Status(google.configured(), schedulingEnabled, connections.stream().findFirst().orElse(null));
+        boolean credentialsConfigured = google.configured();
+        Connection connection = connections.stream().findFirst().orElse(null);
+        return new Status(credentialsConfigured, schedulingEnabled, health(connection, credentialsConfigured), connection);
+    }
+
+    private Health health(Connection connection, boolean credentialsConfigured) {
+        if (connection == null) return Health.NOT_CONNECTED;
+        if (!credentialsConfigured) return Health.CREDENTIALS_MISSING;
+        if (connection.lastError() != null && !connection.lastError().isBlank()) return Health.ERROR;
+        if (!schedulingEnabled) return Health.AUTOMATIC_SYNC_PAUSED;
+        if (connection.lastSuccess() == null) return Health.WAITING_FOR_FIRST_SYNC;
+        long staleAfterMs = Math.max(Duration.ofMinutes(5).toMillis(), pollIntervalMs * 3);
+        return connection.lastSuccess().toInstant().isBefore(Instant.now().minusMillis(staleAfterMs))
+                ? Health.STALE : Health.HEALTHY;
     }
 
     public synchronized Status configure(UUID workspaceId, String spreadsheetId, String tabName) {
@@ -50,7 +75,10 @@ public class LeadSheetSync {
         jdbc.update("""
                 INSERT INTO lead_sheet_connections (workspace_id, spreadsheet_id, tab_name) VALUES (?, ?, ?)
                 ON CONFLICT (workspace_id) DO UPDATE SET spreadsheet_id = EXCLUDED.spreadsheet_id,
-                    tab_name = EXCLUDED.tab_name, next_row = 2, skipped_rows = 0, last_success = NULL, last_error = NULL
+                    tab_name = EXCLUDED.tab_name, next_row = 2, skipped_rows = 0, last_attempt = NULL,
+                    last_success = NULL, last_imported = 0, total_imported = 0,
+                    last_duplicates = 0, total_duplicates = 0, last_skipped = 0, last_error = NULL
+                    , last_mapped_fields = '{}', last_preserved_fields = '{}'
                 WHERE lead_sheet_connections.spreadsheet_id <> EXCLUDED.spreadsheet_id
                     OR lead_sheet_connections.tab_name <> EXCLUDED.tab_name
                 """, workspaceId, spreadsheetId, tabName);
@@ -63,7 +91,7 @@ public class LeadSheetSync {
 
     @Scheduled(fixedDelayString = "${SCALEMINT_SHEETS_POLL_MS:30000}")
     public synchronized void poll() {
-        if (!google.configured()) return;
+        if (!schedulingEnabled || !google.configured()) return;
         for (Connection connection : jdbc.query(SELECT, this::read)) {
             if (Thread.currentThread().isInterrupted()) return;
             sync(connection);
@@ -82,34 +110,51 @@ public class LeadSheetSync {
     private Connection read(java.sql.ResultSet row, int rowNum) throws java.sql.SQLException {
         return new Connection(row.getObject("workspace_id", UUID.class), row.getString("spreadsheet_id"),
                 row.getString("tab_name"), row.getInt("next_row"), row.getInt("skipped_rows"),
-                row.getObject("last_success", OffsetDateTime.class), row.getString("last_error"));
+                row.getObject("last_attempt", OffsetDateTime.class), row.getObject("last_success", OffsetDateTime.class),
+                row.getInt("last_imported"), row.getLong("total_imported"), row.getInt("last_duplicates"),
+                row.getLong("total_duplicates"), row.getInt("last_skipped"), row.getString("last_error"),
+                strings(row.getArray("last_mapped_fields")), strings(row.getArray("last_preserved_fields")));
     }
 
     private void sync(Connection connection) {
         UUID workspaceId = connection.workspaceId();
+        int imported = 0;
+        int duplicates = 0;
+        int skipped = 0;
+        jdbc.update("""
+                UPDATE lead_sheet_connections SET last_attempt = CURRENT_TIMESTAMP, last_imported = 0,
+                    last_duplicates = 0, last_skipped = 0, last_error = NULL
+                WHERE workspace_id = ? AND spreadsheet_id = ? AND tab_name = ?
+                """, workspaceId, connection.spreadsheetId(), connection.tabName());
         try {
             JsonNode header = google.rows(connection.spreadsheetId(), connection.tabName(), 1, 1).path(0);
+            List<String> headers = new ArrayList<>();
             Map<String, Integer> columns = new HashMap<>();
             for (int i = 0; i < header.size(); i++) {
-                columns.putIfAbsent(header.get(i).asText().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", ""), i);
+                String headerName = header.get(i).asText().strip();
+                headers.add(headerName);
+                columns.putIfAbsent(LeadIntakeFieldMapper.normalizeHeader(headerName), i);
             }
-            if (!columns.containsKey("id") && !columns.containsKey("leadid") && !columns.containsKey("leadgenid")) {
-                setError(connection, "The header row must contain id, lead_id or leadgen_id.");
+            Map<String, String> mapping = intakeMappings.resolve(workspaceId,
+                    com.scalemint.backend.entity.Lead.LeadSource.META, headers);
+            if (!mapping.containsKey("externalLeadId")) {
+                setError(connection, "The header row must contain id, lead_id or leadgen_id.", imported, duplicates, skipped);
                 return;
             }
+            List<String> mappedLabels = LeadIntakeFieldMapper.labelsForKeys(mapping.keySet());
+            List<String> preservedHeaders = headers.stream().filter(h -> !mapping.containsValue(h)).toList();
             int start = connection.nextRow();
             JsonNode rows = google.rows(connection.spreadsheetId(), connection.tabName(), start, start + 99);
-            int skipped = 0;
             for (JsonNode row : rows) {
-                String id = cell(row, columns, "leadgenid", "leadid", "id");
-                String email = cell(row, columns, "email", "emailaddress");
-                String phone = cell(row, columns, "phonenumber", "phone", "mobile");
-                String name = cell(row, columns, "fullname", "name");
-                if (name == null) {
-                    name = String.join(" ", java.util.stream.Stream.of(
-                            cell(row, columns, "firstname"), cell(row, columns, "lastname"))
-                            .filter(java.util.Objects::nonNull).toList());
-                }
+                Map<String, String> values = new HashMap<>();
+                mapping.forEach((field, headerName) -> values.put(field, cell(row, columns, headerName)));
+                String id = values.get("externalLeadId");
+                String email = values.get("email");
+                String phone = values.get("phone");
+                String name = values.get("name");
+                if (name == null || name.isBlank()) name = String.join(" ", java.util.stream.Stream.of(
+                        values.get("firstName"), values.get("lastName"))
+                        .filter(value -> value != null && !value.isBlank()).toList());
                 if (id == null || (name.isBlank() && email == null && phone == null)) {
                     skipped++;
                     continue;
@@ -120,15 +165,52 @@ public class LeadSheetSync {
                     skipped++;
                     continue;
                 }
-                leads.importMetaLead(workspaceId, externalId, name.isBlank() ? "Unnamed lead" : name,
-                        phone, email, cell(row, columns, "campaignname", "campaign"),
-                        submittedAt(cell(row, columns, "createdtime", "createdat", "submittedat")));
+                Map<String, String> custom = new HashMap<>();
+                preservedHeaders.forEach(sourceHeader -> {
+                    String value = cell(row, columns, sourceHeader);
+                    if (value != null && !value.isBlank() && custom.size() < 100) custom.put(sourceHeader, value);
+                });
+                Map<String, String> attribution = new HashMap<>();
+                for (String key : List.of("utmSource", "utmMedium", "utmCampaign", "utmContent", "utmTerm",
+                        "sourceCampaignId", "sourceAdSetId", "sourceAdId", "sourceFormId")) {
+                    String value = values.get(key);
+                    if (value != null && !value.isBlank()) attribution.put(key, value);
+                }
+                boolean created = leads.importMetaLead(workspaceId, externalId, name.isBlank() ? "Unnamed lead" : name,
+                        phone, email, values.get("campaignName"), submittedAt(values.get("sourceSubmittedAt")),
+                        values.get("serviceLine"), values.get("location"), values.get("currentlyInsured"),
+                        values.get("purchaseTimeline"), values.get("consentText"), submittedAt(values.get("consentTimestamp")),
+                        custom, attribution);
+                if (created) imported++;
+                else duplicates++;
             }
-            jdbc.update("""
-                    UPDATE lead_sheet_connections SET next_row = ?, skipped_rows = skipped_rows + ?,
-                        last_success = CURRENT_TIMESTAMP, last_error = NULL
-                    WHERE workspace_id = ? AND spreadsheet_id = ? AND tab_name = ? AND next_row = ?
-                    """, start + rows.size(), skipped, workspaceId, connection.spreadsheetId(), connection.tabName(), start);
+            final int importedCount = imported;
+            final int duplicateCount = duplicates;
+            final int skippedCount = skipped;
+            jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Integer>) sqlConnection -> {
+                try (var statement = sqlConnection.prepareStatement("""
+                        UPDATE lead_sheet_connections SET next_row = ?, skipped_rows = skipped_rows + ?,
+                            last_success = CURRENT_TIMESTAMP, last_imported = ?, total_imported = total_imported + ?,
+                            last_duplicates = ?, total_duplicates = total_duplicates + ?, last_skipped = ?, last_error = NULL,
+                            last_mapped_fields = ?, last_preserved_fields = ?
+                        WHERE workspace_id = ? AND spreadsheet_id = ? AND tab_name = ? AND next_row = ?
+                        """)) {
+                    statement.setInt(1, start + rows.size());
+                    statement.setInt(2, skippedCount);
+                    statement.setInt(3, importedCount);
+                    statement.setInt(4, importedCount);
+                    statement.setInt(5, duplicateCount);
+                    statement.setInt(6, duplicateCount);
+                    statement.setInt(7, skippedCount);
+                    statement.setArray(8, sqlConnection.createArrayOf("varchar", mappedLabels.toArray()));
+                    statement.setArray(9, sqlConnection.createArrayOf("varchar", preservedHeaders.toArray()));
+                    statement.setObject(10, workspaceId);
+                    statement.setString(11, connection.spreadsheetId());
+                    statement.setString(12, connection.tabName());
+                    statement.setInt(13, start);
+                    return statement.executeUpdate();
+                }
+            });
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
         } catch (Exception ex) {
@@ -136,25 +218,31 @@ public class LeadSheetSync {
             setError(connection, ex instanceof java.io.IOException && ex.getMessage() != null
                     && ex.getMessage().startsWith("Google API HTTP ")
                     ? ex.getMessage() + ". Check the Sheet share, tab and API access."
-                    : "Sync failed. Check Google credentials and server logs.");
+                    : "Sync failed. Check Google credentials and server logs.", imported, duplicates, skipped);
         }
     }
 
-    private void setError(Connection connection, String message) {
+    private void setError(Connection connection, String message, int imported, int duplicates, int skipped) {
         jdbc.update("""
-                UPDATE lead_sheet_connections SET last_error = ?
+                UPDATE lead_sheet_connections SET last_error = ?, last_imported = ?,
+                    total_imported = total_imported + ?, last_duplicates = ?, total_duplicates = total_duplicates + ?,
+                    last_skipped = ?, skipped_rows = skipped_rows + ?
                 WHERE workspace_id = ? AND spreadsheet_id = ? AND tab_name = ?
-                """, message, connection.workspaceId(), connection.spreadsheetId(), connection.tabName());
+                """, message, imported, imported, duplicates, duplicates, skipped, skipped,
+                connection.workspaceId(), connection.spreadsheetId(), connection.tabName());
     }
 
-    private String cell(JsonNode row, Map<String, Integer> columns, String... aliases) {
-        for (String alias : aliases) {
-            Integer index = columns.get(alias);
-            if (index == null) continue;
-            String value = row.path(index).asText("").strip();
-            if (!value.isEmpty()) return value.substring(0, Math.min(value.length(), 255));
-        }
-        return null;
+    private String cell(JsonNode row, Map<String, Integer> columns, String header) {
+        Integer index = columns.get(LeadIntakeFieldMapper.normalizeHeader(header));
+        if (index == null) return null;
+        String value = row.path(index).asText("").strip();
+        return value.isEmpty() ? null : value.substring(0, Math.min(value.length(), 2000));
+    }
+
+    private List<String> strings(java.sql.Array array) throws java.sql.SQLException {
+        if (array == null) return List.of();
+        Object[] values = (Object[]) array.getArray();
+        return java.util.Arrays.stream(values).map(String::valueOf).toList();
     }
 
     private Instant submittedAt(String value) {
@@ -162,7 +250,19 @@ public class LeadSheetSync {
         try {
             return OffsetDateTime.parse(value).toInstant();
         } catch (DateTimeParseException ex) {
-            return null;
+            try {
+                return OffsetDateTime.parse(value.replaceAll("([+-]\\d{2})(\\d{2})$", "$1:$2")).toInstant();
+            } catch (DateTimeParseException ignored) {
+                try {
+                    return java.time.LocalDateTime.parse(value).toInstant(java.time.ZoneOffset.UTC);
+                } catch (DateTimeParseException alsoIgnored) {
+                    try {
+                        return java.time.LocalDate.parse(value).atStartOfDay().toInstant(java.time.ZoneOffset.UTC);
+                    } catch (DateTimeParseException invalid) {
+                        return null;
+                    }
+                }
+            }
         }
     }
 }

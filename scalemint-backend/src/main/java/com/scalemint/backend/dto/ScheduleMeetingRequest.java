@@ -3,6 +3,8 @@ package com.scalemint.backend.dto;
 import com.scalemint.backend.entity.Meeting;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -25,10 +27,15 @@ public class ScheduleMeetingRequest {
     @NotBlank
     private String timezone;
 
+    @Min(15)
+    @Max(240)
+    private Integer durationMinutes = 60;
+
     private UUID checklistItemId;
 
     private String meetingLink;
 
-    // Extra attendees beyond assignedUserId - e.g. admin joining a call, or a second employee
+    // Optional ScaleMint employee attendees. The scheduling admin is added by the service;
+    // assignedUserId remains for compatibility with existing callers and meetings.
     private List<UUID> attendeeIds;
 }

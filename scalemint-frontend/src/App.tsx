@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AdminRoute } from './components/AdminRoute';
@@ -8,6 +8,9 @@ import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { INQUIRIES_PATH } from './lib/inquiries';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
+import { AcceptClientInvitePage } from './pages/AcceptClientInvitePage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { useAuth } from './context/AuthContext';
 const WorkspacesPage = lazy(() => import('./pages/WorkspacesPage').then((module) => ({ default: module.WorkspacesPage })));
 const WorkspaceDetailPage = lazy(() => import('./pages/WorkspaceDetailPage').then((module) => ({ default: module.WorkspaceDetailPage })));
 const WorkspaceLeadsPage = lazy(() => import('./pages/WorkspaceLeadsPage').then((module) => ({ default: module.WorkspaceLeadsPage })));
@@ -23,6 +26,19 @@ const WorkspaceProfilePage = lazy(() => import('./pages/WorkspaceProfilePage').t
 const WorkspaceCampaignsPage = lazy(() => import('./pages/WorkspaceCampaignsPage').then((module) => ({ default: module.WorkspaceCampaignsPage })));
 const WorkspaceLeadAnalyticsPage = lazy(() => import('./pages/WorkspaceLeadAnalyticsPage').then((module) => ({ default: module.WorkspaceLeadAnalyticsPage })));
 const ChatInboxPage = lazy(() => import('./pages/ChatInboxPage').then((module) => ({ default: module.ChatInboxPage })));
+const ClientDashboardPage = lazy(() => import('./pages/ClientDashboardPage').then((module) => ({ default: module.ClientDashboardPage })));
+
+function DashboardRoute() {
+  const { user } = useAuth();
+  if (user?.role === 'CLIENT') return <ClientDashboardPage />;
+  if (user?.role === 'ADMIN') return <Navigate to="/workspaces" replace />;
+  if (user?.role === 'CLIENT_TEAM_MEMBER') {
+    return user.workspaceId
+      ? <Navigate to={`/workspaces/${user.workspaceId}/leads`} replace />
+      : <Navigate to="/workspaces" replace />;
+  }
+  return <EmployeeDashboardPage />;
+}
 
 function App() {
   return (
@@ -31,11 +47,13 @@ function App() {
         <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/accept-client-invite" element={<AcceptClientInvitePage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
 
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
             <Route path="/workspaces" element={<WorkspacesPage />} />
-            <Route path="/dashboard" element={<EmployeeDashboardPage />} />
+            <Route path="/dashboard" element={<DashboardRoute />} />
             <Route path="/profile" element={<MyProfilePage />} />
             <Route path="/chat" element={<ChatInboxPage />} />
             <Route path="/chat/direct/:participantId" element={<ChatInboxPage />} />

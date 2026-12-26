@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import { api, getAll } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { useClickOutside } from '../hooks/useClickOutside';
 import type { Notification } from '../types/notification';
 import { formatMeetingTime } from '../lib/timezone';
 import { INQUIRIES_PATH, INQUIRIES_QUERY_KEY } from '../lib/inquiries';
@@ -26,23 +25,60 @@ async function deleteNotification(id: string): Promise<void> {
   await api.delete(`/notifications/${id}`);
 }
 
+function isChatNotification(notification: Notification) {
+  const link = notification.link ?? '';
+  const message = notification.message.toLowerCase();
+  return /^\/chat\/(direct|group)\/[^/?#]+(?:[?#].*)?$/.test(link)
+    || /^\/workspaces\/[^/?#]+\/chat(?:[?#].*)?$/.test(link)
+    || message.includes('workspace chat')
+    || message.startsWith('new message from ');
+}
+
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
+  const [panelPosition, setPanelPosition] = useState({ top: 0, left: 12, width: 320, maxHeight: 400 });
   const [chatToast, setChatToast] = useState<Notification | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const seenIdsRef = useRef<Set<string> | null>(null);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
-  useClickOutside(containerRef, open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    const positionPanel = () => {
+      const anchor = containerRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const width = Math.min(320, window.innerWidth - 24);
+      const left = Math.max(12, Math.min(anchor.right - width, window.innerWidth - width - 12));
+      const top = Math.min(anchor.bottom + 8, Math.max(12, window.innerHeight - 200));
+      setPanelPosition({ top, left, width, maxHeight: Math.max(160, window.innerHeight - top - 12) });
+    };
+    const handleOutsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!containerRef.current?.contains(target) && !panelRef.current?.contains(target)) setOpen(false);
+    };
+    positionPanel();
+    document.addEventListener('pointerdown', handleOutsidePointer);
+    window.addEventListener('resize', positionPanel);
+    window.addEventListener('scroll', positionPanel, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointer);
+      window.removeEventListener('resize', positionPanel);
+      window.removeEventListener('scroll', positionPanel, true);
+    };
+  }, [open]);
 
   const { data: notifications, refetch } = useQuery({
     queryKey: ['notifications'],
     queryFn: fetchNotifications,
     refetchInterval: 10000,
   });
+  const visibleNotifications = useMemo(() => notifications?.filter((notification) =>
+    !isAdmin || !isChatNotification(notification) || notification.recipientId === user?.userId,
+  ), [notifications, isAdmin, user?.userId]);
 
   useEffect(() => {
     if (!notifications) return;
@@ -52,16 +88,15 @@ export function NotificationBell() {
     }
 
     const seenIds = seenIdsRef.current;
-    const incomingChatNotification = notifications.find((notification) =>
+    const incomingChatNotification = visibleNotifications?.find((notification) =>
       !seenIds.has(notification.id)
       && !notification.read
-      && (isAdmin || notification.recipientId === user?.userId)
-      && notification.link?.includes('/chat')
+      && (notification.link?.includes('/chat') || /workspace chat/i.test(notification.message))
       && notification.link !== window.location.pathname + window.location.search,
     );
     notifications.forEach((notification) => seenIds.add(notification.id));
     if (incomingChatNotification) setChatToast(incomingChatNotification);
-  }, [notifications, user?.userId]);
+  }, [notifications, visibleNotifications, user?.userId]);
 
   useEffect(() => {
     if (!chatToast) return;
@@ -70,6 +105,7 @@ export function NotificationBell() {
   }, [chatToast]);
 
   const markReadMutation = useMutation({
+    meta: { silent: true },
     mutationFn: markRead,
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: ['notifications'] });
@@ -86,6 +122,7 @@ export function NotificationBell() {
   });
 
   const markAllReadMutation = useMutation({
+    meta: { silent: true },
     mutationFn: markAllRead,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
   });
@@ -96,7 +133,7 @@ export function NotificationBell() {
   });
 
   // Admin sees one grouped item per event and a badge for agency-wide unread activity.
-  const unreadCount = notifications?.filter((n) => !n.read && (isAdmin || n.recipientId === user?.userId)).length ?? 0;
+  const unreadCount = visibleNotifications?.filter((n) => !n.read && (isAdmin || n.recipientId === user?.userId)).length ?? 0;
 
   function handleClick(notification: Notification) {
     markNotificationRead(notification);
@@ -176,8 +213,9 @@ export function NotificationBell() {
         )}
       </button>
 
-      {open && (
-        <div className="absolute right-0 z-10 mt-2 w-80 rounded-md border border-gray-200 bg-white shadow-lg">
+      {open && createPortal(
+        <div ref={panelRef} role="dialog" aria-label="Notifications" style={{ top: panelPosition.top, left: panelPosition.left, width: panelPosition.width, maxHeight: panelPosition.maxHeight }}
+          className="fixed z-[120] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl">
           <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2">
             <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Notifications</span>
             <div className="flex items-center gap-3">
@@ -193,11 +231,11 @@ export function NotificationBell() {
               <button type="button" onClick={() => setOpen(false)} aria-label="Close notifications" className="rounded px-1 text-lg leading-none text-gray-400 hover:bg-gray-100 hover:text-gray-700">×</button>
             </div>
           </div>
-          <div className="max-h-96 overflow-y-auto">
-            {(!notifications || notifications.length === 0) && (
+          <div className="overflow-y-auto" style={{ maxHeight: Math.max(96, panelPosition.maxHeight - 48) }}>
+            {(!visibleNotifications || visibleNotifications.length === 0) && (
               <p className="px-3 py-4 text-sm text-gray-500">No notifications yet.</p>
             )}
-            {notifications?.map((n) => {
+            {visibleNotifications?.map((n) => {
               const destination = notificationDestination(n);
               const content = (
                 <div className="flex items-start gap-2">
@@ -248,7 +286,8 @@ export function NotificationBell() {
               );
             })}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
       </div>
     </>

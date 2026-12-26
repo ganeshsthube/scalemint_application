@@ -77,6 +77,12 @@ export function WorkspacesPage() {
     );
   }
 
+  if (user?.role === 'CLIENT_TEAM_MEMBER') {
+    return user.workspaceId
+      ? <Navigate to={`/workspaces/${user.workspaceId}/leads`} replace />
+      : <p className="text-sm text-gray-500">Your account isn’t linked to a client workspace. Contact your client administrator.</p>;
+  }
+
   // Employees get their own dashboard (clients, salary, payouts) instead of the
   // admin-style CRM list, and never see workspace-creation controls.
   if (user?.role && EMPLOYEE_ROLES.includes(user.role)) {
@@ -136,13 +142,13 @@ export function WorkspacesPage() {
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold text-gray-900">Prospects & Clients</h1>
         {canCreate && (
           <button
             type="button"
             onClick={() => setFormOpen((open) => !open)}
-            className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
+            className="min-h-11 shrink-0 rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
           >
             {formOpen ? 'Cancel' : 'New Workspace'}
           </button>
@@ -153,6 +159,7 @@ export function WorkspacesPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/40 p-4" role="presentation">
         <form
           onSubmit={handleSubmit}
+          autoComplete="on"
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-workspace-title"
@@ -174,6 +181,8 @@ export function WorkspacesPage() {
               </label>
               <input
                 type="text"
+                name="organization"
+                autoComplete="organization"
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
                 required
@@ -253,6 +262,8 @@ export function WorkspacesPage() {
                 <label className="mb-1 block text-sm font-medium text-gray-700">Contact name</label>
                 <input
                   type="text"
+                  name="name"
+                  autoComplete="name"
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-500 focus:outline-none"
@@ -262,15 +273,21 @@ export function WorkspacesPage() {
                 <label className="mb-1 block text-sm font-medium text-gray-700">Contact email</label>
                 <input
                   type="email"
+                  name="email"
+                  autoComplete="email"
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
+                  onInput={(e) => setContactEmail(e.currentTarget.value)}
+                  onBlur={(e) => setContactEmail(e.currentTarget.value)}
                   className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-500 focus:outline-none"
                 />
               </div>
               <div className="flex-1 min-w-[160px]">
                 <label className="mb-1 block text-sm font-medium text-gray-700">Login password</label>
                 <input
-                  type="text"
+                  type="password"
+                  name="new-password"
+                  autoComplete="new-password"
                   value={clientPassword}
                   onChange={(e) => setClientPassword(e.target.value)}
                   placeholder="Leave blank to skip"

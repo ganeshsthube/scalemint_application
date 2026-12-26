@@ -4,9 +4,7 @@ import com.scalemint.backend.dto.ClientIntakeFormResponse;
 import com.scalemint.backend.dto.UpdateClientIntakeFormRequest;
 import com.scalemint.backend.service.ClientIntakeFormService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 
@@ -28,8 +26,4 @@ public class ClientIntakeFormController {
         return intakeFormService.update(workspaceId, request);
     }
 
-    @PostMapping(value = "/logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ClientIntakeFormResponse uploadLogo(@PathVariable UUID workspaceId, @RequestParam MultipartFile file) {
-        return intakeFormService.uploadLogo(workspaceId, file);
-    }
 }

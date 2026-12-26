@@ -12,8 +12,6 @@ export interface ClientIntakeForm {
   serviceArea: string | null;
   licenseNumbers: string | null;
 
-  logoPath: string | null;
-  logoOriginalFileName: string | null;
   brandColors: string | null;
   tagline: string | null;
 
@@ -80,8 +78,10 @@ export interface ClientIntakeForm {
   websiteScope?: string | null;
   googleScope?: string | null;
   adsScope?: string | null;
+  missingRequiredInformation: string[];
+  readyForClientInfoCompletion: boolean;
 }
 
 export type UpdateClientIntakeFormInput = Partial<
-  Omit<ClientIntakeForm, 'id' | 'workspaceId' | 'logoPath' | 'logoOriginalFileName'>
+  Omit<ClientIntakeForm, 'id' | 'workspaceId' | 'missingRequiredInformation' | 'readyForClientInfoCompletion'>
 >;

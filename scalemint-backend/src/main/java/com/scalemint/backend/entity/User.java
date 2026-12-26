@@ -6,6 +6,7 @@ import org.hibernate.annotations.CreationTimestamp;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -29,11 +30,14 @@ public class User {
     @Column(nullable = false)
     private String passwordHash;
 
+    @Column(name = "credentials_changed_at")
+    private Instant credentialsChangedAt;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Role role;
 
-    // Set for CLIENT role only; null for ScaleMint staff
+    // Set for client accounts (primary client login or client team member); null for ScaleMint staff.
     @ManyToOne
     @JoinColumn(name = "workspace_id")
     private BusinessWorkspace workspace;
@@ -53,10 +57,14 @@ public class User {
     @Column(length = 3)
     private String currency;
 
+    @Column(name = "enabled", nullable = false)
+    @Builder.Default
+    private boolean enabled = true;
+
     @CreationTimestamp
     private LocalDateTime createdAt;
 
     public enum Role {
-        ADMIN, CLIENT, SALES_CLOSER, ACCOUNT_MANAGER, MEDIA_BUYER, DEVELOPER, DESIGNER, CUSTOM_EMPLOYEE
+        ADMIN, CLIENT, CLIENT_TEAM_MEMBER, SALES_CLOSER, ACCOUNT_MANAGER, MEDIA_BUYER, DEVELOPER, DESIGNER, CUSTOM_EMPLOYEE
     }
 }

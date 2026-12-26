@@ -13,14 +13,6 @@ async function updateIntakeForm(workspaceId: string, input: UpdateClientIntakeFo
   return response.data;
 }
 
-async function uploadLogo(workspaceId: string, file: File): Promise<ClientIntakeForm> {
-  const formData = new FormData();
-  formData.append('file', file);
-  // Don't set Content-Type explicitly - the browser needs to generate it with the multipart boundary.
-  const response = await api.post(`/workspaces/${workspaceId}/intake-form/logo`, formData);
-  return response.data;
-}
-
 const emptyForm: UpdateClientIntakeFormInput = {
   legalBusinessName: '',
   dbaName: '',
@@ -46,6 +38,9 @@ const emptyForm: UpdateClientIntakeFormInput = {
   domainAccessNotes: '',
   gbpAccessStatus: '',
   gbpAccessNotes: '',
+  websiteScope: 'Included',
+  googleScope: 'Included',
+  adsScope: 'Included',
 };
 
 function Field({
@@ -93,6 +88,16 @@ const accessStages = ['Not requested', 'Requested', 'Granted', 'Verified', 'Not 
 const scopeOptions = ['Included', 'Out of scope'];
 type TextKey = Exclude<keyof UpdateClientIntakeFormInput, 'gbpExistingListing'>;
 
+function safeWebUrl(value: string | null | undefined): string | null {
+  if (!value?.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function Choice({ label, value, options, onChange }: {
   label: string; value: string; options: string[]; onChange: (value: string) => void;
 }) {
@@ -130,7 +135,6 @@ export function IntakeForm({ workspaceId }: { workspaceId: string }) {
 function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
   const queryClient = useQueryClient();
   const [changes, setChanges] = useState<UpdateClientIntakeFormInput>({});
-  const [logoFile, setLogoFile] = useState<File | null>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['intake-form', workspaceId],
@@ -138,20 +142,13 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
   });
 
   const form = { ...emptyForm, ...data, ...changes };
+  const missingRequiredInformation = data?.missingRequiredInformation ?? [];
 
   const saveMutation = useMutation({
     mutationFn: (patch: UpdateClientIntakeFormInput) => updateIntakeForm(workspaceId, patch),
     onSuccess: (updated) => {
       queryClient.setQueryData(['intake-form', workspaceId], updated);
       setChanges({});
-    },
-  });
-
-  const logoMutation = useMutation({
-    mutationFn: () => uploadLogo(workspaceId, logoFile!),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['intake-form', workspaceId] });
-      setLogoFile(null);
     },
   });
 
@@ -162,11 +159,6 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (Object.keys(changes).length) saveMutation.mutate(changes);
-  }
-
-  function handleLogoSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (logoFile) logoMutation.mutate();
   }
 
   function field(key: TextKey, label: string, textarea = false, placeholder?: string) {
@@ -196,6 +188,29 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
   return (
     <form onSubmit={handleSubmit}>
       <fieldset disabled={saveMutation.isPending}>
+        <section
+          aria-live="polite"
+          className={`mb-4 rounded-lg border p-4 ${missingRequiredInformation.length === 0 ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}
+        >
+          <h3 className="text-sm font-semibold text-gray-900">
+            {missingRequiredInformation.length === 0 ? 'Client brief is ready to complete' : 'Client brief progress'}
+          </h3>
+          {missingRequiredInformation.length === 0 ? (
+            <p className="mt-1 text-sm text-gray-700">The saved brief has the core details needed to start the website and Google presence work.</p>
+          ) : (
+            <>
+              <p className="mt-1 text-sm text-gray-700">
+                {missingRequiredInformation.length} required {missingRequiredInformation.length === 1 ? 'detail is' : 'details are'} still needed before this checklist step can be completed.
+              </p>
+              <ul className="mt-2 grid gap-x-6 gap-y-1 text-sm text-gray-700 sm:grid-cols-2">
+                {missingRequiredInformation.map((label) => <li key={label}>• {label}</li>)}
+              </ul>
+            </>
+          )}
+          {Object.keys(changes).length > 0 && <p className="mt-2 text-xs text-gray-600">Save your changes to refresh this completion check.</p>}
+          {saveMutation.isError && <p role="alert" className="mt-2 text-sm text-red-700">The intake could not be saved. Your changes are still here.</p>}
+        </section>
+        <p className="mb-4 text-xs text-gray-600">Section progress is a team note. The checklist completion check below is based on saved required details.</p>
         <Section title="Business profile and scope" status={form.businessStatus} initiallyOpen>
           <p className="text-sm text-gray-600">Enter business facts once. Select the services included in this engagement.</p>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -234,19 +249,18 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
           {choice('discoveryStatus', 'Discovery readiness', readiness)}
         </Section>
 
+        <Section title="Client media" initiallyOpen>
+          <p className="text-sm font-medium text-gray-800">Upload approved media to the client’s Google Drive folder, then paste the folder link below.</p>
+          <p className="text-xs text-gray-600">Include: logo files (preferably transparent PNG or SVG), brand assets, team and office photos, service or product photos, before-and-after examples, and approved short videos. Use clear filenames and folders such as Logos, Team, Services, and Videos. Only include material approved for public marketing; do not upload customer personal information, account credentials, or private documents.</p>
+          {field('mediaFolderLink', 'Google Drive folder link for approved images and videos', false, 'Paste the shared Google Drive folder link')}
+          {safeWebUrl(form.mediaFolderLink) && <a href={safeWebUrl(form.mediaFolderLink)!} target="_blank" rel="noopener noreferrer"
+            className="inline-flex rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Open Google Drive folder</a>}
+          <p className="text-xs text-gray-500">Give the assigned ScaleMint team access to the folder in Google Drive. The link is saved with this client brief.</p>
+        </Section>
+
         {form.websiteScope !== 'Out of scope' && (
           <Section title="Website brief and assets" status={form.websiteStatus}>
             <p className="text-sm text-gray-600">Share facts and approved materials. ScaleMint drafts the copy for approval.</p>
-            <label className="block text-xs font-medium text-gray-700">Logo file
-              <input type="file" accept=".png,.jpg,.jpeg,.svg"
-                onChange={e => setLogoFile(e.target.files?.[0] ?? null)} className="mt-1 block max-w-full text-sm" />
-            </label>
-            {data?.logoOriginalFileName && <p className="text-xs text-gray-600">Current logo {data.logoOriginalFileName}</p>}
-            <button type="button" onClick={handleLogoSubmit} disabled={!logoFile || logoMutation.isPending}
-              className="rounded-md border border-gray-300 px-3 py-2 text-sm disabled:opacity-50">
-              {logoMutation.isPending ? 'Uploading…' : 'Upload logo'}
-            </button>
-            {logoMutation.isError && <p role="alert" className="text-sm text-red-700">The logo could not be uploaded.</p>}
             <div className="grid gap-3 sm:grid-cols-2">
               {field('brandColors', 'Brand colors')}
               {field('tagline', 'Tagline')}
@@ -257,7 +271,6 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
             </div>
             {field('aboutUsContent', 'Business story and facts to include', true)}
             {field('testimonials', 'Reviews or case studies approved for publication', true)}
-            {field('mediaFolderLink', 'Folder link for approved photos and videos')}
             {field('sitePreservation', 'Pages, links or features to preserve from the old site', true)}
             {field('publicationRestrictions', 'Claims requiring approval, disclaimers or material to keep private', true)}
             {choice('websiteStatus', 'Website brief readiness', readiness)}
@@ -335,7 +348,7 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
         </Section>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={!Object.keys(changes).length || logoMutation.isPending}
+          <button type="submit" disabled={!Object.keys(changes).length}
             className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
             {saveMutation.isPending ? 'Saving…' : 'Save intake'}
           </button>

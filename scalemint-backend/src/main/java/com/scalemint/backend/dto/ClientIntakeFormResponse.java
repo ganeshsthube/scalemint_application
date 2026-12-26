@@ -1,8 +1,10 @@
 package com.scalemint.backend.dto;
 
 import com.scalemint.backend.entity.ClientIntakeForm;
+import com.scalemint.backend.domain.ClientIntakeReadiness;
 import lombok.Getter;
 
+import java.util.List;
 import java.util.UUID;
 
 @Getter
@@ -20,8 +22,6 @@ public class ClientIntakeFormResponse {
     private final String serviceArea;
     private final String licenseNumbers;
 
-    private final String logoPath;
-    private final String logoOriginalFileName;
     private final String brandColors;
     private final String tagline;
 
@@ -88,6 +88,8 @@ public class ClientIntakeFormResponse {
     private final String websiteScope;
     private final String googleScope;
     private final String adsScope;
+    private final List<String> missingRequiredInformation;
+    private final boolean readyForClientInfoCompletion;
 
     public ClientIntakeFormResponse(ClientIntakeForm form) {
         this.id = form.getId();
@@ -101,8 +103,6 @@ public class ClientIntakeFormResponse {
         this.servicesOffered = form.getServicesOffered();
         this.serviceArea = form.getServiceArea();
         this.licenseNumbers = form.getLicenseNumbers();
-        this.logoPath = form.getLogoPath();
-        this.logoOriginalFileName = form.getLogoOriginalFileName();
         this.brandColors = form.getBrandColors();
         this.tagline = form.getTagline();
         this.aboutUsContent = form.getAboutUsContent();
@@ -166,5 +166,7 @@ public class ClientIntakeFormResponse {
         this.websiteScope = form.getWebsiteScope();
         this.googleScope = form.getGoogleScope();
         this.adsScope = form.getAdsScope();
+        this.missingRequiredInformation = ClientIntakeReadiness.missingRequiredInformation(form);
+        this.readyForClientInfoCompletion = this.missingRequiredInformation.isEmpty();
     }
 }

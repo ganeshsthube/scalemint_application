@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { AUTH_TOKEN_KEY, AUTH_USER_KEY, clearStoredAuth } from '../lib/authStorage';
 
-interface AuthUser {
+export interface AuthUser {
   userId: string;
   email: string;
   role: string;
@@ -13,7 +13,7 @@ interface AuthUser {
 
 interface AuthContextValue {
   user: AuthUser | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<AuthUser>;
   logout: () => void;
 }
 
@@ -39,7 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return null;
   });
 
-  async function login(email: string, password: string) {
+  async function login(email: string, password: string): Promise<AuthUser> {
     const response = await api.post('/auth/login', { email, password });
     const { token, userId, email: userEmail, role, roleName, workspaceId } = response.data;
     queryClient.clear();
@@ -47,6 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const authUser = { userId, email: userEmail, role, roleName, workspaceId };
     localStorage.setItem(AUTH_USER_KEY, JSON.stringify(authUser));
     setUser(authUser);
+    return authUser;
   }
 
   function logout() {

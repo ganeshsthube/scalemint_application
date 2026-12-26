@@ -6,6 +6,7 @@ import type { Campaign, CampaignSpendEntry } from '../types/campaign';
 import type { LeadSource } from '../types/lead';
 import type { Workspace } from '../types/workspace';
 import { formatMoney, CURRENCY_SYMBOLS, type Currency } from '../lib/currency';
+import { fetchLeadSources } from '../lib/leadSources';
 
 async function fetchCampaigns(workspaceId: string): Promise<Campaign[]> {
   return getAll(`/workspaces/${workspaceId}/campaigns`);
@@ -77,6 +78,12 @@ export function WorkspaceCampaignsPage() {
     queryKey: ['campaigns', id],
     queryFn: () => fetchCampaigns(id!),
     enabled: !!id,
+  });
+
+  const { data: leadSources = [] } = useQuery({
+    queryKey: ['lead-source-options'],
+    queryFn: fetchLeadSources,
+    staleTime: 60_000,
   });
 
   const createMutation = useMutation({
@@ -151,9 +158,7 @@ export function WorkspaceCampaignsPage() {
               onChange={(e) => setSource(e.target.value as LeadSource)}
               className="rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-500 focus:outline-none"
             >
-              <option value="META">Meta</option>
-              <option value="GOOGLE">Google</option>
-              <option value="WEBSITE">Website</option>
+              {leadSources.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </div>
           <button
@@ -191,7 +196,7 @@ export function WorkspaceCampaignsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-medium text-gray-900">{campaign.name}</p>
-                  <span className="text-xs text-gray-500">{campaign.source}</span>
+                  <span className="text-xs text-gray-500">{campaign.sourceLabel || campaign.source}</span>
                 </div>
                 <div className="flex items-center gap-4 text-sm">
                   <div className="text-right">

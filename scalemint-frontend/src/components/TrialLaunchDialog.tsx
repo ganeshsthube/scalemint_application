@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { DateTime } from 'luxon';
 import { ALL_TIMEZONES, getBrowserTimezone } from '../lib/timezone';
+import { DateTimePicker } from './DateTimePicker';
 
 export interface TrialLaunchPayload {
   startedAt: string;
@@ -60,7 +61,7 @@ export function TrialLaunchDialog({
         <form onSubmit={submit} className="grid gap-4">
           <div>
             <label htmlFor="trial-first-delivery" className="mb-1 block text-sm font-medium text-gray-800">First delivery date and time</label>
-            <input id="trial-first-delivery" required type="datetime-local" max={DateTime.now().setZone(timeZone).toFormat("yyyy-MM-dd'T'HH:mm")} value={startedAt} onChange={(event) => setStartedAt(event.target.value)} className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm" />
+            <DateTimePicker id="trial-first-delivery" ariaLabel="First delivery date and time" value={startedAt} max={DateTime.now().setZone(timeZone).toFormat("yyyy-MM-dd'T'HH:mm")} onChange={setStartedAt} />
           </div>
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
             <p className="text-xs font-medium uppercase tracking-wide text-emerald-800">Estimated paid-service start</p>
@@ -77,7 +78,7 @@ export function TrialLaunchDialog({
               const nextZone = event.target.value;
               setTimeZone(nextZone);
               setStartedAt(instant.isValid ? instant.setZone(nextZone).toFormat("yyyy-MM-dd'T'HH:mm") : asClientWallTime(null, nextZone));
-            }} className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm">
+            }} className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-800 focus:border-gray-500 focus:outline-none">
               {!ALL_TIMEZONES.some((zone) => zone.value === timeZone) && <option value={timeZone}>{timeZone} (from client intake)</option>}
               {ALL_TIMEZONES.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}
             </select>

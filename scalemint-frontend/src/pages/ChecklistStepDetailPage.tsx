@@ -9,8 +9,9 @@ import { TrialLaunchDialog, type TrialLaunchPayload } from '../components/TrialL
 import { getBrowserTimezone } from '../lib/timezone';
 import { formatDateOnly } from '../lib/dates';
 import type { SignaturePlacement } from '../lib/signature';
-import type { ChecklistItem, ItemStatus } from '../types/checklist';
+import type { ChecklistItem, ChecklistStepCheck, ItemStatus } from '../types/checklist';
 import type { Contract, ContractType } from '../types/contract';
+import type { ClientIntakeForm } from '../types/intakeForm';
 
 async function fetchChecklist(workspaceId: string): Promise<ChecklistItem[]> {
   return getAll(`/workspaces/${workspaceId}/checklist`);
@@ -18,6 +19,15 @@ async function fetchChecklist(workspaceId: string): Promise<ChecklistItem[]> {
 
 async function updateStatus(itemId: string, status: ItemStatus): Promise<ChecklistItem> {
   const response = await api.patch(`/checklist/${itemId}/status`, { status });
+  return response.data;
+}
+
+async function fetchStepChecks(itemId: string): Promise<ChecklistStepCheck[]> {
+  return getAll(`/checklist/${itemId}/checks`);
+}
+
+async function updateStepCheck(itemId: string, checkKey: string, checked: boolean): Promise<ChecklistStepCheck[]> {
+  const response = await api.patch(`/checklist/${itemId}/checks/${encodeURIComponent(checkKey)}`, { checked });
   return response.data;
 }
 
@@ -67,10 +77,49 @@ async function fetchContractBlob(contractId: string): Promise<Blob> {
   return response.data as Blob;
 }
 
+async function describeContractFileError(error: unknown): Promise<string> {
+  const response = (error as { response?: { status?: number; data?: unknown } })?.response;
+  if (!response) return 'Could not reach the ScaleMint backend. Check that it is running and try again.';
+
+  let serverMessage: string | undefined;
+  if (response.data instanceof Blob) {
+    try {
+      const payload = JSON.parse(await response.data.text()) as { error?: string; message?: string };
+      serverMessage = payload.error ?? payload.message;
+    } catch {
+      // The backend may return a non-JSON error body; the HTTP status is still useful.
+    }
+  } else if (typeof response.data === 'string') {
+    serverMessage = response.data;
+  } else if (response.data && typeof response.data === 'object') {
+    const payload = response.data as { error?: string; message?: string };
+    serverMessage = payload.error ?? payload.message;
+  }
+
+  if (response.status === 401) return 'Your session has expired. Sign in again, then reopen this agreement.';
+  if (response.status === 403) return 'Your account does not have access to this agreement.';
+  if (serverMessage) return `Document request failed (HTTP ${response.status}): ${serverMessage}`;
+  return `Document request failed (HTTP ${response.status ?? 'unknown'}).`;
+}
+
 async function viewContractFile(contractId: string) {
-  const blob = await fetchContractBlob(contractId);
-  const url = URL.createObjectURL(blob);
-  window.open(url, '_blank');
+  // Reserve the tab during the click event. Browsers block window.open when it runs
+  // after the authenticated file request finishes.
+  const previewWindow = window.open('about:blank', '_blank');
+  if (!previewWindow) throw new Error('Your browser blocked the document window. Allow pop-ups for ScaleMint and try again.');
+  previewWindow.opener = null;
+  previewWindow.document.title = 'Loading document';
+  previewWindow.document.body.textContent = 'Loading document…';
+
+  try {
+    const blob = await fetchContractBlob(contractId);
+    const url = URL.createObjectURL(blob);
+    previewWindow.location.replace(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+  } catch (error) {
+    previewWindow.close();
+    throw error;
+  }
 }
 
 async function signContract(contractId: string, signedByName: string, placements?: SignaturePlacement[]): Promise<Contract> {
@@ -116,7 +165,24 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
   const [signedByName, setSignedByName] = useState('');
   const [signAgreed, setSignAgreed] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [replaceDocumentOpen, setReplaceDocumentOpen] = useState(false);
+  const [documentViewPending, setDocumentViewPending] = useState(false);
+  const [documentViewError, setDocumentViewError] = useState<string | null>(null);
   const [trialLaunchFormOpen, setTrialLaunchFormOpen] = useState(false);
+
+  async function handleViewDocument(contractId: string) {
+    setDocumentViewPending(true);
+    setDocumentViewError(null);
+    try {
+      await viewContractFile(contractId);
+    } catch (error) {
+      setDocumentViewError(error instanceof Error && error.message.startsWith('Your browser blocked')
+        ? error.message
+        : await describeContractFileError(error));
+    } finally {
+      setDocumentViewPending(false);
+    }
+  }
 
   const { data: items, isError: checklistError } = useQuery({
     queryKey: ['checklist', id],
@@ -132,7 +198,12 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
   const isClientConfirmationStep = item?.responsibleParty === 'CLIENT' && !isContractStep && !isIntakeFormStep;
   const isClient = user?.role === 'CLIENT';
   const isTrialStartedStep = item?.itemName === 'Trial started';
+  const isPreLaunchCheckStep = item?.itemName === 'Pre-launch checks complete';
+  const isFollowUpPlanStep = item?.itemName === 'Lead follow-up plan confirmed';
+  const isDetailedCheckStep = isPreLaunchCheckStep || isFollowUpPlanStep;
   const isContinuationStep = item?.itemName === 'Partnership contract signed' || item?.itemName === 'First month payment received';
+  const isMediaBuyer = user?.role === 'MEDIA_BUYER';
+  const canManageDetailedChecks = isAdmin || isMediaBuyer || (isClient && isFollowUpPlanStep);
   const canRecordTrialStart = isAdmin || (user?.role === 'MEDIA_BUYER' && isTrialStartedStep);
   // Client info is shared between the closer/client; lead follow-up confirmation belongs to the
   // client. Admin owns the remaining checklist steps.
@@ -172,9 +243,26 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
 
   const { data: intakeForm } = useQuery({
     queryKey: ['intake-form', id],
-    queryFn: async () => (await api.get<{ timeZone?: string | null }>(`/workspaces/${id}/intake-form`)).data,
-    enabled: !!id && isTrialStartedStep && (isAdmin || user?.role === 'MEDIA_BUYER'),
+    queryFn: async () => (await api.get<ClientIntakeForm>(`/workspaces/${id}/intake-form`)).data,
+    enabled: !!id && (isIntakeFormStep || (isTrialStartedStep && (isAdmin || user?.role === 'MEDIA_BUYER'))),
     retry: false,
+  });
+
+  const { data: stepChecks, isLoading: stepChecksLoading, isError: stepChecksError } = useQuery({
+    queryKey: ['checklist-step-checks', itemId],
+    queryFn: () => fetchStepChecks(itemId!),
+    enabled: !!itemId && isDetailedCheckStep && canManageDetailedChecks,
+    retry: false,
+  });
+
+  const stepCheckMutation = useMutation({
+    mutationFn: ({ checkKey, checked }: { checkKey: string; checked: boolean }) => updateStepCheck(itemId!, checkKey, checked),
+    onSuccess: (savedChecks) => {
+      queryClient.setQueryData(['checklist-step-checks', itemId], savedChecks);
+      queryClient.invalidateQueries({ queryKey: ['checklist', id] });
+      queryClient.invalidateQueries({ queryKey: ['workspace', id] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-lifecycle-history', id] });
+    },
   });
 
   const statusMutation = useMutation({
@@ -203,6 +291,8 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
       setTrialLaunchFormOpen(false);
     },
   });
+  const intakeCompletionBlocked = isIntakeFormStep
+    && (!intakeForm || !intakeForm.readyForClientInfoCompletion);
 
   const trialOutcomeMutation = useMutation({
     mutationFn: async (outcome: 'CONVERTED' | 'DECLINED') =>
@@ -222,8 +312,12 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
       uploadContract(id!, { checklistItemId: itemId!, contractType, file: contractFile! }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['contract', itemId] });
+      queryClient.invalidateQueries({ queryKey: ['checklist', id] });
+      queryClient.invalidateQueries({ queryKey: ['workspace', id] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-lifecycle-history', id] });
       setContractFile(null);
       setUploadError(null);
+      setReplaceDocumentOpen(false);
     },
     onError: (error: unknown) => {
       const axiosErr = error as { response?: { data?: { error?: string }; status?: number } };
@@ -284,7 +378,7 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
           <dl className="mb-6 space-y-2 text-sm">
             <div className="flex justify-between border-b border-gray-100 py-2">
               <dt className="text-gray-500">Responsible party</dt>
-              <dd className="font-medium text-gray-900">{partyLabels[item.responsibleParty]}</dd>
+              <dd className="font-medium text-gray-900">{isIntakeFormStep ? 'Client + ScaleMint team' : partyLabels[item.responsibleParty]}</dd>
             </div>
             {item.completedAt && (
               <div className="flex justify-between border-b border-gray-100 py-2">
@@ -358,11 +452,46 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
                   </div>
                   <button
                     type="button"
-                    onClick={() => viewContractFile(contract.id)}
+                    onClick={() => void handleViewDocument(contract.id)}
+                    disabled={documentViewPending}
                     className="mb-4 rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
                   >
-                    View Document
+                    {documentViewPending ? 'Opening document…' : 'View Document'}
                   </button>
+                  {documentViewError && <p role="alert" className="mb-4 text-sm text-red-700">{documentViewError}</p>}
+
+                  {isAdmin && (
+                    <div className="mb-4">
+                      {!replaceDocumentOpen ? (
+                        <button type="button" onClick={() => { setReplaceDocumentOpen(true); setContractFile(null); setUploadError(null); }}
+                          className="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                          Replace document
+                        </button>
+                      ) : (
+                        <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                          <p className="text-sm text-amber-950">
+                            Replacing this file clears the saved signature and requires the client to review and sign the replacement. Use this when the uploaded agreement was wrong. For recovery of the same signed agreement, restore the signed backup instead of replacing it here.
+                          </p>
+                          <input type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
+                            onChange={event => { setContractFile(event.target.files?.[0] ?? null); setUploadError(null); }}
+                            className="block w-full text-sm text-gray-700" />
+                          {uploadError && <p role="alert" className="text-sm text-red-700">{uploadError}</p>}
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={() => { if (contractFile) uploadMutation.mutate(); }}
+                              disabled={!contractFile || uploadMutation.isPending}
+                              className="rounded-md bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50">
+                              {uploadMutation.isPending ? 'Replacing…' : 'Replace and send for signature'}
+                            </button>
+                            <button type="button" onClick={() => { setReplaceDocumentOpen(false); setContractFile(null); setUploadError(null); }}
+                              disabled={uploadMutation.isPending}
+                              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {contract.status === 'SIGNED' || contract.status === 'COMPLETED' ? (
                     <p className="text-sm text-gray-700">
@@ -506,12 +635,59 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
                 />
               )}
             </div>
+          ) : isDetailedCheckStep ? (
+            <div className="border-t border-gray-100 pt-4">
+              {canManageDetailedChecks ? (
+                <>
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-gray-900">{isPreLaunchCheckStep ? 'Launch readiness' : 'Client lead follow-up plan'}</h2>
+                      <p className="mt-1 text-xs text-gray-500">Check each item after confirming it with the client.</p>
+                    </div>
+                    {stepChecks && <span className="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-700">{stepChecks.filter(check => check.checked).length} / {stepChecks.length}</span>}
+                  </div>
+                  {stepChecksLoading && <p role="status" className="py-3 text-sm text-gray-500">Loading the detailed checklist…</p>}
+                  {stepChecksError && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">Couldn’t load these checks. Refresh the popup and try again.</p>}
+                  {stepChecks && <div className="space-y-2">
+                    {stepChecks.map(check => <label key={check.key} className={`flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors ${check.checked ? 'border-emerald-200 bg-emerald-50/60' : 'border-gray-200 bg-white hover:bg-gray-50'} ${stepCheckMutation.isPending ? 'opacity-70' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={check.checked}
+                        disabled={stepCheckMutation.isPending}
+                        onChange={event => stepCheckMutation.mutate({ checkKey: check.key, checked: event.target.checked })}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-700"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-gray-900">{check.label}</span>
+                        <span className="mt-1 block text-xs leading-5 text-gray-600">{check.guidance}</span>
+                        {check.checked && check.updatedByName && <span className="mt-1 block text-[11px] text-gray-500">Checked by {check.updatedByName}{check.updatedAt ? ` · ${new Date(check.updatedAt).toLocaleString()}` : ''}</span>}
+                      </span>
+                    </label>)}
+                  </div>}
+                  {stepCheckMutation.isError && <p role="alert" className="mt-3 text-sm text-red-700">{(stepCheckMutation.error as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not save this check. Try again.'}</p>}
+                  {stepChecks?.every(check => check.checked) && <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">All checks are complete. This milestone is marked done.</p>}
+                  {stepChecks?.some(check => check.checked) && stepChecks.some(check => !check.checked) && <p className="mt-3 text-xs text-gray-500">The milestone stays pending until every check is complete.</p>}
+                </>
+              ) : (
+                <p className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-600">ScaleMint admin or the assigned media buyer is confirming these details.</p>
+              )}
+            </div>
           ) : canCompleteStep ? (
             <div>
+              {isIntakeFormStep && intakeCompletionBlocked && item.status === 'DONE' && (
+                <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  This milestone is marked done, but required details are missing. Reopen it, complete the missing details, then mark it done again.
+                </p>
+              )}
+              {isIntakeFormStep && intakeCompletionBlocked && item.status !== 'DONE' && (
+                <p className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  Complete and save the required client brief details above before marking this milestone done.
+                </p>
+              )}
               <button
                 type="button"
                 onClick={() => statusMutation.mutate(item.status === 'DONE' ? 'PENDING' : 'DONE')}
-                disabled={statusMutation.isPending}
+                disabled={statusMutation.isPending || (intakeCompletionBlocked && item.status !== 'DONE')}
                 className={`rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${
                   item.status === 'DONE' ? 'bg-gray-600 hover:bg-gray-700' : 'bg-gray-900 hover:bg-gray-800'
                 }`}
@@ -522,6 +698,7 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
                     ? 'Mark as Pending'
                     : 'Mark as Done'}
               </button>
+              {statusMutation.isError && <p role="alert" className="mt-2 text-sm text-red-700">{(statusMutation.error as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not update this checklist step.'}</p>}
             </div>
           ) : (
             <p className="text-sm text-gray-500">

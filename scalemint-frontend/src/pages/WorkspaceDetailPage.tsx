@@ -17,6 +17,7 @@ import { formatMoney, CURRENCY_SYMBOLS, type Currency } from '../lib/currency';
 import { getBrowserTimezone, timezoneLabel } from '../lib/timezone';
 import { formatDateOnly } from '../lib/dates';
 import { TrialLaunchDialog, type TrialLaunchPayload } from '../components/TrialLaunchDialog';
+import { ClientTeamManager } from '../components/ClientTeamManager';
 
 const LIFECYCLE_STAGE_GROUPS: { label: string; stages: LifecycleStage[] }[] = [
   { label: 'Pipeline', stages: ['SOURCED', 'CONTACTED', 'PROFILE_CREATED', 'CALL_SCHEDULED', 'CALL_COMPLETED'] },
@@ -158,7 +159,7 @@ type ClientPaymentStatusHistory = {
 };
 
 async function fetchClientPaymentHistory(paymentId: string): Promise<ClientPaymentStatusHistory[]> {
-  return (await api.get<ClientPaymentStatusHistory[]>(`/client-payments/${paymentId}/history`)).data;
+  return getAll(`/client-payments/${paymentId}/history`);
 }
 
 async function reverseClientPayment(paymentId: string, reason: string): Promise<ClientPayment> {
@@ -210,7 +211,7 @@ type WebhookKey = { webhookKey: string | null };
 type LifecycleHistoryEntry = { id: string; stage: LifecycleStage; occurredAt: string; event: string };
 
 async function fetchLifecycleHistory(workspaceId: string): Promise<LifecycleHistoryEntry[]> {
-  return (await api.get<LifecycleHistoryEntry[]>(`/workspaces/${workspaceId}/lifecycle-history`)).data;
+  return getAll(`/workspaces/${workspaceId}/lifecycle-history`);
 }
 
 type WorkspaceToolIconName = 'meetings' | 'chat' | 'leads' | 'campaigns' | 'analytics';
@@ -236,9 +237,11 @@ export function WorkspaceDetailPage() {
   const isSalesCloser = user?.role === 'SALES_CLOSER';
   const isMediaBuyer = user?.role === 'MEDIA_BUYER';
   const queryClient = useQueryClient();
+  const [checklistExpanded, setChecklistExpanded] = useState(true);
 
   useEffect(() => {
     if (location.hash === '#onboarding-checklist') {
+      setChecklistExpanded(true);
       requestAnimationFrame(() => document.getElementById('onboarding-checklist')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     }
   }, [location.hash]);
@@ -764,11 +767,37 @@ export function WorkspaceDetailPage() {
 
       {/* Checklist */}
       <div id="onboarding-checklist" className="mb-8 scroll-mt-6">
-        <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-gray-500">Onboarding Checklist</h2>
-        {checklistLoading && <p className="text-sm text-gray-500">Loading this workspace’s checklist…</p>}
-        {checklistError && <p role="alert" className="text-sm text-red-700">The checklist couldn’t load. Refresh the page or reopen this workspace.</p>}
-        {!checklistLoading && !checklistError && checklist?.length === 0 && <p className="text-sm text-gray-500">No checklist steps were returned for this workspace.</p>}
-        {checklist && checklist.length > 0 && <ChecklistFlow items={checklist} workspaceId={id!} />}
+        <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex min-w-0 items-start gap-3">
+            <span aria-hidden="true" className="mt-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-emerald-50 text-emerald-700">
+              <svg viewBox="0 0 20 20" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="4" y="3" width="12" height="14" rx="2" /><path strokeLinecap="round" strokeLinejoin="round" d="m7 8 1.2 1.2L10.5 7M11.5 8H14m-7 5 1.2 1.2 2.3-2.2m1 1H14" /></svg>
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-semibold text-slate-900">Client onboarding checklist</h2>
+              {checklist && checklist.length > 0 ? <>
+                <p className="mt-0.5 text-sm text-slate-600">
+                  {checklist.filter(item => item.status === 'DONE').length} of {checklist.length} steps complete
+                  {checklist.some(item => item.status !== 'DONE') && <> <span className="text-slate-400">·</span> Next: {checklist.find(item => item.status !== 'DONE')?.itemName}</>}
+                </p>
+                <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Client onboarding progress" aria-valuemin={0} aria-valuemax={checklist.length} aria-valuenow={checklist.filter(item => item.status === 'DONE').length}>
+                  <div className="h-full rounded-full bg-emerald-600 transition-[width]" style={{ width: `${(checklist.filter(item => item.status === 'DONE').length / checklist.length) * 100}%` }} />
+                </div>
+              </> : <p className="mt-0.5 text-sm text-slate-600">Track setup tasks and review each onboarding step.</p>}
+            </div>
+          </div>
+          <button type="button" aria-expanded={checklistExpanded} aria-controls="onboarding-checklist-content"
+            onClick={() => setChecklistExpanded(open => !open)}
+            className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 sm:self-center">
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className={`h-4 w-4 transition-transform ${checklistExpanded ? 'rotate-180' : ''}`}><path strokeLinecap="round" strokeLinejoin="round" d="m5 7.5 5 5 5-5" /></svg>
+            {checklistExpanded ? 'Hide steps' : 'Expand checklist'}
+          </button>
+        </div>
+        <div id="onboarding-checklist-content" className="mt-3" hidden={!checklistExpanded}>
+          {checklistLoading && <p className="text-sm text-gray-500">Loading this workspace’s checklist…</p>}
+          {checklistError && <p role="alert" className="text-sm text-red-700">The checklist couldn’t load. Refresh the page or reopen this workspace.</p>}
+          {!checklistLoading && !checklistError && checklist?.length === 0 && <p className="text-sm text-gray-500">No checklist steps were returned for this workspace.</p>}
+          {checklist && checklist.length > 0 && <ChecklistFlow items={checklist} workspaceId={id!} />}
+        </div>
       </div>
 
       {/* Assigned Team */}
@@ -793,7 +822,7 @@ export function WorkspaceDetailPage() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="assign-employee-title"
-              className="w-full max-w-lg rounded-xl border border-gray-200 bg-white p-5 shadow-2xl"
+              className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-gray-200 bg-white p-5 shadow-2xl"
             >
               <div className="mb-5 flex items-start justify-between gap-4">
                 <div>
@@ -833,7 +862,7 @@ export function WorkspaceDetailPage() {
                 )}
                 {employees?.length === 0 && <p className="text-sm text-gray-500">Create an employee account before assigning someone to this workspace.</p>}
               </div>
-              <div className="mt-6 flex justify-end gap-2">
+              <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <button type="button" onClick={() => { setAssignFormOpen(false); setSelectedEmployeeId(''); }} className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">Cancel</button>
                 <button
                   type="submit"
@@ -854,17 +883,17 @@ export function WorkspaceDetailPage() {
         {assignments && assignments.length > 0 && (
           <div className="space-y-2">
             {assignments.map((a) => (
-              <div key={a.id} className="rounded-lg border border-gray-200 bg-white p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="rounded-full bg-gray-100 px-2 py-1 font-medium text-gray-900">
+              <div key={a.id} className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                    <span className="w-fit shrink-0 whitespace-nowrap rounded-full bg-gray-100 px-2.5 py-1 font-medium text-xs text-gray-900">
                       {a.roleName || a.role.replace(/_/g, ' ')}
                     </span>
-                    <span className="text-gray-700">{a.employeeName || a.employeeEmail}</span>
-                    {isAdmin && <span className="text-gray-400">· {payoutRuleLabel(a, currency, !!trial)}</span>}
+                    <span className="min-w-0 break-all text-sm text-gray-700">{a.employeeName || a.employeeEmail}</span>
+                    {isAdmin && <span className="min-w-0 break-words text-xs leading-5 text-gray-500 sm:max-w-md">{payoutRuleLabel(a, currency, !!trial)}</span>}
                   </div>
                   {isAdmin && (
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:shrink-0">
                       {(!trial || !['MEDIA_BUYER', 'SALES_CLOSER'].includes(a.role)) && (
                         <button
                           type="button"
@@ -879,10 +908,10 @@ export function WorkspaceDetailPage() {
                       <button
                         type="button"
                         onClick={() => unassignMutation.mutate(a.id)}
-                        className="text-gray-400 hover:text-red-600"
+                          className="min-h-9 px-1 text-xs font-medium text-gray-500 hover:text-red-600"
                         aria-label="Remove"
                       >
-                        ×
+                          Remove
                       </button>
                     </div>
                   )}
@@ -973,6 +1002,7 @@ export function WorkspaceDetailPage() {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="client-login-title"
+                autoComplete="on"
                 onSubmit={(event: FormEvent) => {
                   event.preventDefault();
                   clientLoginMutation.mutate({ name: clientLoginName, email: clientLoginEmail, password: clientLoginPassword });
@@ -989,15 +1019,15 @@ export function WorkspaceDetailPage() {
                 <div className="space-y-4">
                   <label className="block text-sm font-medium text-gray-700">
                     Client name
-                    <input value={clientLoginName} onChange={(event) => setClientLoginName(event.target.value)} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-normal" />
+                    <input name="name" autoComplete="name" value={clientLoginName} onChange={(event) => setClientLoginName(event.target.value)} onInput={(event) => setClientLoginName(event.currentTarget.value)} onBlur={(event) => setClientLoginName(event.currentTarget.value)} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-normal" />
                   </label>
                   <label className="block text-sm font-medium text-gray-700">
                     Email
-                    <input type="email" value={clientLoginEmail} onChange={(event) => setClientLoginEmail(event.target.value)} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-normal" />
+                    <input name="email" type="email" autoComplete="email" value={clientLoginEmail} onChange={(event) => setClientLoginEmail(event.target.value)} onInput={(event) => setClientLoginEmail(event.currentTarget.value)} onBlur={(event) => setClientLoginEmail(event.currentTarget.value)} required className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-normal" />
                   </label>
                   <label className="block text-sm font-medium text-gray-700">
                     Temporary password
-                    <input type="password" value={clientLoginPassword} onChange={(event) => setClientLoginPassword(event.target.value)} required autoComplete="new-password" className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-normal" />
+                    <input name="new-password" type="password" value={clientLoginPassword} onChange={(event) => setClientLoginPassword(event.target.value)} required autoComplete="new-password" className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 font-normal" />
                   </label>
                 </div>
                 {clientLoginMutation.isError && <p role="alert" className="mt-3 text-sm text-red-600">Could not create the client login. Check that this email is not already in use.</p>}
@@ -1012,6 +1042,8 @@ export function WorkspaceDetailPage() {
           )}
         </div>
       )}
+
+      {(isAdmin || isClient) && id && <ClientTeamManager workspaceId={id} />}
 
       {/* Lead Webhook */}
       {isAdmin && (

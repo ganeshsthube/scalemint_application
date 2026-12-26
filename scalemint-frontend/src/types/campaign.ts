@@ -5,6 +5,7 @@ export interface Campaign {
   workspaceId: string;
   name: string;
   source: LeadSource;
+  sourceLabel: string;
   createdAt: string;
   leadCount: number;
   wonCount: number;

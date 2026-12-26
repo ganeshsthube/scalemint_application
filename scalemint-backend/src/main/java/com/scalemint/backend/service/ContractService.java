@@ -42,7 +42,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class ContractService {
 
-    private static final List<String> ALLOWED_EXTENSIONS = List.of(".pdf", ".doc", ".docx");
+    private static final List<String> ALLOWED_EXTENSIONS = List.of(".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg");
 
     private final ContractRepository contractRepository;
     private final BusinessWorkspaceRepository workspaceRepository;
@@ -56,6 +56,7 @@ public class ContractService {
     @Value("${app.upload-dir}")
     private String uploadDir;
 
+    @Transactional
     public ContractResponse upload(UUID workspaceId, UUID checklistItemId, Contract.ContractType contractType, MultipartFile file) {
         BusinessWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspaceId));
@@ -73,6 +74,8 @@ public class ContractService {
         if (contract == null) {
             contract = new Contract();
         }
+        boolean replacingSignedAgreement = contract.getStatus() == Contract.ContractStatus.SIGNED
+                || contract.getStatus() == Contract.ContractStatus.COMPLETED;
 
         String originalFilename = file.getOriginalFilename();
         String extension = "";
@@ -80,7 +83,7 @@ public class ContractService {
             extension = originalFilename.substring(originalFilename.lastIndexOf('.'));
         }
         if (!ALLOWED_EXTENSIONS.contains(extension.toLowerCase())) {
-            throw new IllegalArgumentException("Contracts must be a PDF or Word document (.pdf, .doc, .docx)");
+            throw new IllegalArgumentException("Agreement files must be PDF, Word, PNG, or JPEG (.pdf, .doc, .docx, .png, .jpg, .jpeg)");
         }
         String storedName = UUID.randomUUID() + extension;
 
@@ -111,6 +114,22 @@ public class ContractService {
         contract.setSignedDocumentPath(null);
 
         Contract saved = contractRepository.save(contract);
+        if (replacingSignedAgreement && checklistItem != null) {
+            checklistItem.setStatus(ChecklistItem.ItemStatus.PENDING);
+            checklistItem.setCompletedAt(null);
+            checklistItem.setCompletedBy(null);
+            checklistItemRepository.save(checklistItem);
+
+            BusinessWorkspace.LifecycleStage signedStage = contractType == Contract.ContractType.TRIAL_AGREEMENT
+                    ? BusinessWorkspace.LifecycleStage.TRIAL_AGREEMENT_SIGNED
+                    : BusinessWorkspace.LifecycleStage.CONTRACT_SIGNED;
+            BusinessWorkspace.LifecycleStage awaitingSignatureStage = contractType == Contract.ContractType.TRIAL_AGREEMENT
+                    ? BusinessWorkspace.LifecycleStage.CALL_COMPLETED
+                    : BusinessWorkspace.LifecycleStage.CONTRACT_SENT;
+            if (workspace.getLifecycleStage() == signedStage) {
+                lifecycleService.changeStage(workspace, awaitingSignatureStage, contractType.name() + "_REPLACED");
+            }
+        }
         return new ContractResponse(saved);
     }
 
@@ -132,6 +151,15 @@ public class ContractService {
         Contract contract = contractRepository.findById(contractId)
                 .orElseThrow(() -> new EntityNotFoundException("Contract not found: " + contractId));
         assertCanAccessWorkspace(contract.getWorkspace().getId());
+        Path documentPath;
+        try {
+            documentPath = Paths.get(resolveServedPath(contract)).toAbsolutePath().normalize();
+        } catch (RuntimeException exception) {
+            throw new EntityNotFoundException("The stored agreement file path is invalid. Restore the agreement from backup; do not upload it as a new agreement.");
+        }
+        if (!Files.isRegularFile(documentPath)) {
+            throw new EntityNotFoundException("The stored agreement file is missing. Restore its signed copy from backup; do not upload it as a new agreement.");
+        }
         return contract;
     }
 

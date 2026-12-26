@@ -18,10 +18,16 @@ export async function getAll<T>(url: string): Promise<T[]> {
   const size = 100;
   const first = (await api.get<CollectionPage<T> | T[]>(url, { params: { page: 0, size } })).data;
   if (Array.isArray(first)) return first;
+  if (!first || !Array.isArray(first.items) || !Number.isInteger(first.totalPages) || first.totalPages < 0) {
+    throw new Error(`Expected a list or paginated list response from ${url}.`);
+  }
 
   const items = [...first.items];
   for (let page = 1; page < first.totalPages; page++) {
     const result = await api.get<CollectionPage<T>>(url, { params: { page, size } });
+    if (!Array.isArray(result.data?.items)) {
+      throw new Error(`Expected a paginated list response from ${url} (page ${page}).`);
+    }
     items.push(...result.data.items);
   }
   return items;

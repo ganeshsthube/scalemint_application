@@ -41,6 +41,7 @@ public class ProfileService {
             throw new IllegalArgumentException("Current password is incorrect");
         }
         user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.setCredentialsChangedAt(java.time.Instant.now());
         userRepository.save(user);
     }
 

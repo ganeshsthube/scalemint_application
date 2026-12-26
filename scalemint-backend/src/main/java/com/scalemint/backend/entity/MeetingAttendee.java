@@ -5,10 +5,7 @@ import lombok.*;
 
 import java.util.UUID;
 
-/**
- * An extra person invited to a meeting beyond the single primary assignedUser on Meeting -
- * e.g. the admin joining a sales call, or a second employee sitting in.
- */
+/** Persisted ScaleMint participants for a meeting, including its admin host and invited employees. */
 @Entity
 @Table(name = "meeting_attendees")
 @Getter

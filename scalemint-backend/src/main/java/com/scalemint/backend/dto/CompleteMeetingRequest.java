@@ -13,4 +13,6 @@ public class CompleteMeetingRequest {
     private Meeting.MeetingStatus status;
 
     private String outcome;
+
+    private String notes;
 }

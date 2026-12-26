@@ -11,8 +11,10 @@ import java.util.UUID;
 public interface UserRepository extends JpaRepository<User, UUID> {
     @EntityGraph(attributePaths = "employeeRoleDefinition")
     Optional<User> findByEmail(String email);
+    Optional<User> findByEmailIgnoreCase(String email);
     boolean existsByRole(User.Role role);
     List<User> findByRole(User.Role role);
     Optional<User> findByWorkspaceIdAndRole(UUID workspaceId, User.Role role);
+    List<User> findByWorkspaceIdAndRoleOrderByCreatedAtAsc(UUID workspaceId, User.Role role);
     void deleteByWorkspaceIdAndRole(UUID workspaceId, User.Role role);
 }

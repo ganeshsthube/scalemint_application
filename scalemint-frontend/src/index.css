@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --navy-950: #070e1b;
   --navy-900: #0b1930;
   --navy-800: #122343;
@@ -17,6 +17,25 @@
 body {
   margin: 0;
   font-family: 'DM Sans', system-ui, 'Segoe UI', Roboto, sans-serif;
+}
+
+@media (max-width: 639px) {
+  /* Preserve every data column on small screens while allowing a deliberate
+     horizontal swipe inside each table instead of stretching the whole page. */
+  table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+  }
+
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+  }
 }
 
 .font-display {

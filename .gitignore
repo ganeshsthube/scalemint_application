@@ -17,6 +17,9 @@ scalemint-backend/target/
 .build-check/
 *.err
 
+# Documentation folder kept out of this repository
+docs/
+
 # Client uploads and local database backups must never be committed
 scalemint-backend/uploads/
 scalemint-backend/secrets/

@@ -12,10 +12,13 @@ import com.scalemint.backend.repository.BusinessWorkspaceRepository;
 import com.scalemint.backend.repository.ChecklistItemRepository;
 import com.scalemint.backend.repository.CampaignRepository;
 import com.scalemint.backend.repository.CampaignSpendRepository;
+import com.scalemint.backend.repository.ClientTeamInvitationRepository;
 import com.scalemint.backend.repository.ClientIntakeFormRepository;
 import com.scalemint.backend.repository.ClientPaymentRepository;
+import com.scalemint.backend.repository.ClientPaymentStatusHistoryRepository;
 import com.scalemint.backend.repository.ContractRepository;
 import com.scalemint.backend.repository.LeadRepository;
+import com.scalemint.backend.repository.LeadStageHistoryRepository;
 import com.scalemint.backend.repository.MeetingAttendeeRepository;
 import com.scalemint.backend.repository.MeetingRepository;
 import com.scalemint.backend.repository.NotificationRepository;
@@ -37,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashMap;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +55,7 @@ public class BusinessWorkspaceService {
     private final UserRepository userRepository;
     private final WorkspaceAssignmentRepository assignmentRepository;
     private final LeadRepository leadRepository;
+    private final LeadStageHistoryRepository leadStageHistoryRepository;
     private final ContractRepository contractRepository;
     private final MeetingRepository meetingRepository;
     private final MeetingAttendeeRepository meetingAttendeeRepository;
@@ -58,15 +63,18 @@ public class BusinessWorkspaceService {
     private final ServicePauseRepository servicePauseRepository;
     private final PayoutRepository payoutRepository;
     private final ClientPaymentRepository clientPaymentRepository;
+    private final ClientPaymentStatusHistoryRepository clientPaymentStatusHistoryRepository;
     private final ChecklistItemRepository checklistItemRepository;
     private final WorkspaceChatMessageRepository workspaceChatMessageRepository;
     private final TrialRepository trialRepository;
     private final ClientIntakeFormRepository clientIntakeFormRepository;
+    private final ClientTeamInvitationRepository clientTeamInvitationRepository;
     private final CampaignRepository campaignRepository;
     private final CampaignSpendRepository campaignSpendRepository;
     private final PasswordEncoder passwordEncoder;
     private final WorkspaceLifecycleService lifecycleService;
     private final WorkspaceLifecycleHistoryRepository lifecycleHistoryRepository;
+    private final PayoutService payoutService;
 
     // @Transactional so the optional client login is all-or-nothing with the workspace itself -
     // if the email's already taken, nothing gets created, instead of leaving an orphaned workspace
@@ -90,7 +98,8 @@ public class BusinessWorkspaceService {
                 .contactName(request.getContactName())
                 .contactEmail(request.getContactEmail())
                 .contactPhone(request.getContactPhone())
-                .source(request.getSource());
+                .source(request.getSource())
+                .createdAt(LocalDateTime.now());
 
         builder.currency(request.getCurrency());
 
@@ -163,6 +172,12 @@ public class BusinessWorkspaceService {
 
     // Service status explains the paid-service lifecycle independently from the sales pipeline.
     private WorkspaceResponse.ServiceStatus computeServiceStatus(BusinessWorkspace workspace) {
+        // An explicit end decision is final and takes precedence over any stale/open pause row.
+        if (workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.CHURNED
+                || workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.COMPLETED) {
+            return WorkspaceResponse.ServiceStatus.ENDED;
+        }
+
         var activePause = servicePauseRepository.findByWorkspaceIdAndResumedAtIsNull(workspace.getId()).orElse(null);
         if (activePause != null
                 && !activePause.getPausedAt().isAfter(LocalDate.now(serviceZone(
@@ -176,11 +191,26 @@ public class BusinessWorkspaceService {
                 return WorkspaceResponse.ServiceStatus.DECLINED;
             }
             if (trial.getOutcome() == null) {
+                boolean monthOneWasReceived = clientPaymentRepository
+                        .findByWorkspaceIdAndMonthNumberOrderByCreatedAtAsc(workspace.getId(), 1).stream()
+                        .anyMatch(payment -> payment.getStatus() == com.scalemint.backend.entity.ClientPayment.PaymentStatus.RECEIVED);
+                // Repair legacy/inconsistent records: a received first service payment is stronger
+                // evidence that the trial converted than an old, missing trial outcome value.
+                if (monthOneWasReceived) return WorkspaceResponse.ServiceStatus.ACTIVE;
                 boolean trialEnded = trial.getEndsAt() != null
                         ? !trial.getEndsAt().isAfter(Instant.now())
                         : !LocalDate.now(serviceZone(trial.getTimeZone())).isBefore(trial.getEndDate());
                 return trialEnded ? WorkspaceResponse.ServiceStatus.TRIAL_REVIEW
                         : WorkspaceResponse.ServiceStatus.IN_PROGRESS;
+            }
+            if (trial.getOutcome() == com.scalemint.backend.entity.Trial.TrialOutcome.CONVERTED) {
+                if (workspace.getPaidServiceStartDate() == null) return WorkspaceResponse.ServiceStatus.SCHEDULED;
+                if (workspace.getPaidServiceStartDate().isAfter(LocalDate.now(serviceZone(trial.getTimeZone())))) {
+                    return WorkspaceResponse.ServiceStatus.SCHEDULED;
+                }
+                // Once the scheduled start date arrives, fall through to the shared payment
+                // checks below. A pending Month 1 invoice must show AWAITING_PAYMENT or
+                // PAYMENT_OVERDUE rather than ACTIVE just because the trial was converted.
             }
         }
 
@@ -316,23 +346,37 @@ public class BusinessWorkspaceService {
         meetingRepository.deleteByWorkspaceId(id);
 
         workspaceChatMessageRepository.deleteByWorkspaceId(id);
+        notificationRepository.deleteByLinkStartingWith("/workspaces/" + id);
+        List<UUID> clientAccountIds = java.util.stream.Stream.concat(
+                        userRepository.findByWorkspaceIdAndRoleOrderByCreatedAtAsc(id, User.Role.CLIENT).stream(),
+                        userRepository.findByWorkspaceIdAndRoleOrderByCreatedAtAsc(id, User.Role.CLIENT_TEAM_MEMBER).stream())
+                .map(User::getId)
+                .toList();
+        if (!clientAccountIds.isEmpty()) notificationRepository.deleteByRecipientIdIn(clientAccountIds);
+        // Invitations refer to both this workspace and their inviter. Remove them before
+        // removing client/team users so either foreign key cannot block workspace deletion.
+        clientTeamInvitationRepository.deleteByWorkspaceId(id);
         lifecycleHistoryRepository.deleteByWorkspaceId(id);
+        leadStageHistoryRepository.deleteByWorkspaceId(id);
         leadRepository.deleteByWorkspaceId(id);
         campaignSpendRepository.deleteByCampaign_WorkspaceId(id);
         campaignRepository.deleteByWorkspaceId(id);
         contractRepository.deleteByWorkspaceId(id);
         servicePauseRepository.deleteByWorkspaceId(id);
         payoutRepository.deleteByWorkspaceId(id);
+        clientPaymentStatusHistoryRepository.deleteByWorkspaceId(id);
         clientPaymentRepository.deleteByWorkspaceId(id);
         checklistItemRepository.deleteByWorkspaceId(id);
         trialRepository.deleteByWorkspaceId(id);
         clientIntakeFormRepository.deleteByWorkspaceId(id);
         userRepository.deleteByWorkspaceIdAndRole(id, User.Role.CLIENT);
+        userRepository.deleteByWorkspaceIdAndRole(id, User.Role.CLIENT_TEAM_MEMBER);
         assignmentRepository.deleteByWorkspaceId(id);
 
         workspaceRepository.delete(workspace);
     }
 
+    @Transactional
     public WorkspaceResponse updateServiceDates(UUID id, UpdateServiceDatesRequest request) {
         BusinessWorkspace workspace = workspaceRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + id));
@@ -345,15 +389,17 @@ public class BusinessWorkspaceService {
         }
         workspace.setMonthlyFee(request.getMonthlyFee());
         workspace.setPaidServiceStartDate(request.getPaidServiceStartDate());
-        if (request.getPaidServiceStartDate() != null) {
-            clientPaymentRepository.findByWorkspaceIdAndMonthNumberOrderByCreatedAtAsc(id, 1).stream()
-                    .filter(payment -> payment.getStatus() == com.scalemint.backend.entity.ClientPayment.PaymentStatus.PENDING)
-                    .forEach(payment -> {
+        clientPaymentRepository.findByWorkspaceIdOrderByMonthNumberAsc(id).stream()
+                .filter(payment -> payment.getStatus() == com.scalemint.backend.entity.ClientPayment.PaymentStatus.PENDING)
+                .forEach(payment -> {
+                    if (request.getMonthlyFee() != null) payment.setAmount(request.getMonthlyFee());
+                    if (payment.getMonthNumber() == 1 && request.getPaidServiceStartDate() != null) {
                         payment.setDueDate(request.getPaidServiceStartDate());
-                        clientPaymentRepository.save(payment);
-                    });
-        }
+                    }
+                    clientPaymentRepository.save(payment);
+                });
         BusinessWorkspace saved = workspaceRepository.save(workspace);
+        payoutService.generateForWorkspace(saved);
         return new WorkspaceResponse(saved, computeServiceStatus(saved));
     }
 

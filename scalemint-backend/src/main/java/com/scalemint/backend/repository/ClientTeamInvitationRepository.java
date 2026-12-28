@@ -24,4 +24,6 @@ public interface ClientTeamInvitationRepository extends JpaRepository<ClientTeam
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select invite from ClientTeamInvitation invite where invite.tokenHash = :tokenHash")
     Optional<ClientTeamInvitation> lockByTokenHash(@Param("tokenHash") String tokenHash);
+
+    void deleteByWorkspaceId(UUID workspaceId);
 }

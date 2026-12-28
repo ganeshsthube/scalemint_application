@@ -71,6 +71,7 @@ public class BusinessWorkspace {
     private LocalDate paidServiceStartDate;
 
     @CreationTimestamp
+    @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
     public enum LifecycleStage {

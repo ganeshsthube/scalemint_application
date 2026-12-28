@@ -28,8 +28,6 @@ export interface ClientIntakeForm {
 
   domainAccessStatus: string | null;
   domainAccessNotes: string | null;
-  gbpAccessStatus: string | null;
-  gbpAccessNotes: string | null;
   publicBusinessName?: string | null;
   timeZone?: string | null;
   languages?: string | null;

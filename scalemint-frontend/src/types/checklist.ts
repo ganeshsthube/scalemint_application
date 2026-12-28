@@ -1,5 +1,5 @@
 export type ResponsibleParty = 'ADMIN' | 'EMPLOYEE' | 'CLIENT';
-export type ItemStatus = 'PENDING' | 'DONE';
+export type ItemStatus = 'PENDING' | 'DONE' | 'NOT_APPLICABLE';
 export type StepType = 'GENERIC' | 'CALL' | 'CONTRACT' | 'INTAKE_FORM' | 'CLIENT_CONFIRMATION';
 
 export interface ChecklistItem {

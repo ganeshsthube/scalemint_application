@@ -8,6 +8,7 @@ import com.scalemint.backend.dto.UpdateClientPaymentRequest;
 import com.scalemint.backend.dto.UpdatePaymentStatusRequest;
 import com.scalemint.backend.dto.ReverseClientPaymentRequest;
 import com.scalemint.backend.service.ClientPaymentService;
+import com.scalemint.backend.service.PayoutService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -22,6 +23,7 @@ import java.util.UUID;
 public class ClientPaymentController {
 
     private final ClientPaymentService clientPaymentService;
+    private final PayoutService payoutService;
 
     @GetMapping("/api/workspaces/{workspaceId}/client-payments")
     public List<ClientPaymentResponse> listForWorkspace(@PathVariable UUID workspaceId) {
@@ -46,7 +48,14 @@ public class ClientPaymentController {
 
     @PostMapping("/api/workspaces/{workspaceId}/client-payments/continue")
     public ClientPaymentResponse continueService(@PathVariable UUID workspaceId, @Valid @RequestBody ContinueServiceRequest request) {
-        return clientPaymentService.continueService(workspaceId, request);
+        ClientPaymentResponse payment = clientPaymentService.continueService(workspaceId, request);
+        payoutService.generateForWorkspace(workspaceId);
+        return payment;
+    }
+
+    @PostMapping("/api/workspaces/{workspaceId}/client-payments/end-service")
+    public void endService(@PathVariable UUID workspaceId) {
+        clientPaymentService.endService(workspaceId);
     }
 
     @GetMapping("/api/workspaces/{workspaceId}/client-payments/next-boundary")

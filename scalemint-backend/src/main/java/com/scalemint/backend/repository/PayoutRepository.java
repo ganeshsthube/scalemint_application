@@ -26,6 +26,9 @@ public interface PayoutRepository extends JpaRepository<Payout, UUID> {
     boolean existsByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumberIsNullAndComponent(
             UUID workspaceId, UUID employeeId, String role, Payout.PayoutComponent component);
 
+    Optional<Payout> findByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumberIsNullAndComponent(
+            UUID workspaceId, UUID employeeId, String role, Payout.PayoutComponent component);
+
     void deleteByWorkspaceId(UUID workspaceId);
 
     void deleteByWorkspaceIdAndEmployeeIdAndRoleAndStatus(

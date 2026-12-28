@@ -33,10 +33,9 @@ import java.util.stream.Collectors;
  * Generates payouts owed to ScaleMint staff. Every assigned team member on a workspace
  * (sales closer, media buyer, account manager, developer, designer - whoever's assigned)
  * can have their own payout rule: a flat rupee amount or a percentage of the client's
- * monthly fee, paid either once or every month. Payouts are only generated for months
- * where the client's own payment has actually been marked RECEIVED - elapsed calendar
- * time alone is never enough, since a client who stops paying should not keep generating
- * payouts for anyone.
+ * monthly fee, paid either once or every month. A confirmed paid-service month creates
+ * its employee payout records alongside the client invoice; payment receipt is tracked
+ * separately and does not erase compensation for work already performed.
  */
 @Service
 @RequiredArgsConstructor
@@ -66,6 +65,13 @@ public class PayoutService {
         BusinessWorkspace lockedWorkspace = workspaceRepository.findByIdForUpdate(workspace.getId())
                 .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspace.getId()));
         ensureGenerated(lockedWorkspace);
+    }
+
+    @Transactional
+    public void generateForWorkspace(UUID workspaceId) {
+        BusinessWorkspace workspace = workspaceRepository.findByIdForUpdate(workspaceId)
+                .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspaceId));
+        ensureGenerated(workspace);
     }
 
     @Transactional
@@ -150,20 +156,23 @@ public class PayoutService {
 
         clientPaymentService.ensureGenerated(workspace);
 
-        List<ClientPayment> receivedPayments = clientPaymentRepository.findByWorkspaceIdAndStatus(
-                workspace.getId(), ClientPayment.PaymentStatus.RECEIVED);
-        if (receivedPayments.isEmpty()) {
+        // Employee compensation is tied to a confirmed service month, not to when the
+        // client payment is collected. Pending client invoices therefore still create
+        // the matching employee payout entries.
+        List<ClientPayment> servicePayments = clientPaymentRepository
+                .findByWorkspaceIdOrderByMonthNumberAsc(workspace.getId());
+        if (servicePayments.isEmpty()) {
             return;
         }
-        ClientPayment firstMonthPayment = receivedPayments.stream()
+        ClientPayment firstMonthPayment = servicePayments.stream()
                 .filter(p -> p.getMonthNumber() == 1)
                 .findFirst()
                 .orElse(null);
-        boolean firstMonthReceived = firstMonthPayment != null;
+        boolean firstMonthExists = firstMonthPayment != null;
 
         for (WorkspaceAssignment assignment : assignments) {
             if (trialBasedMarketingService && "MEDIA_BUYER".equals(assignment.getRole())) {
-                generateMediaBuyerPayouts(workspace, assignment, receivedPayments);
+                generateMediaBuyerPayouts(workspace, assignment, servicePayments);
                 continue;
             }
             if (trialBasedMarketingService && "SALES_CLOSER".equals(assignment.getRole())) {
@@ -179,11 +188,19 @@ public class PayoutService {
             BigDecimal amount = computeAmount(assignment, workspace.getMonthlyFee());
 
             if (assignment.getPayoutFrequency() == WorkspaceAssignment.PayoutFrequency.ONE_TIME) {
-                if (!firstMonthReceived) {
+                if (!firstMonthExists) {
                     continue;
                 }
-                if (payoutRepository.existsByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumberIsNull(
-                        workspace.getId(), assignment.getEmployee().getId(), assignment.getRole())) {
+                var existingPayout = payoutRepository.findByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumberIsNullAndComponent(
+                        workspace.getId(), assignment.getEmployee().getId(), assignment.getRole(), Payout.PayoutComponent.CONFIGURED);
+                if (existingPayout.isPresent()) {
+                    Payout payout = existingPayout.get();
+                    if (payout.getStatus() == Payout.PayoutStatus.PENDING) {
+                        payout.setAmount(amount);
+                        payout.setCurrency(workspace.getCurrency());
+                        payout.setDueDate(firstMonthPayment.getDueDate());
+                        payoutRepository.save(payout);
+                    }
                     continue;
                 }
                 payoutRepository.save(Payout.builder()
@@ -198,10 +215,18 @@ public class PayoutService {
                         .status(Payout.PayoutStatus.PENDING)
                         .build());
             } else {
-                for (ClientPayment payment : receivedPayments) {
+                for (ClientPayment payment : servicePayments) {
                     int month = payment.getMonthNumber();
-                    if (payoutRepository.findByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumber(
-                            workspace.getId(), assignment.getEmployee().getId(), assignment.getRole(), month).isPresent()) {
+                    var existingPayout = payoutRepository.findByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumber(
+                            workspace.getId(), assignment.getEmployee().getId(), assignment.getRole(), month);
+                    if (existingPayout.isPresent()) {
+                        Payout payout = existingPayout.get();
+                        if (payout.getStatus() == Payout.PayoutStatus.PENDING) {
+                            payout.setAmount(amount);
+                            payout.setCurrency(workspace.getCurrency());
+                            payout.setDueDate(payment.getDueDate());
+                            payoutRepository.save(payout);
+                        }
                         continue;
                     }
                     payoutRepository.save(Payout.builder()
@@ -253,8 +278,8 @@ public class PayoutService {
                 });
     }
 
-    private void generateMediaBuyerPayouts(BusinessWorkspace workspace, WorkspaceAssignment assignment, List<ClientPayment> receivedPayments) {
-        for (ClientPayment payment : receivedPayments) {
+    private void generateMediaBuyerPayouts(BusinessWorkspace workspace, WorkspaceAssignment assignment, List<ClientPayment> servicePayments) {
+        for (ClientPayment payment : servicePayments) {
             int month = payment.getMonthNumber();
             if (month <= 3) {
                 addMediaBuyerPayout(workspace, assignment, payment, Payout.PayoutComponent.MEDIA_BUYER_BASE,
@@ -309,10 +334,20 @@ public class PayoutService {
     private void generateSalesCloserCommission(BusinessWorkspace workspace, User employee,
                                                String role, String roleName, ClientPayment firstMonthPayment) {
         Payout.PayoutComponent component = Payout.PayoutComponent.SALES_CLOSER_COMMISSION;
-        if (payoutRepository.existsByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumberIsNullAndComponent(
-                workspace.getId(), employee.getId(), role, component)) return;
         BigDecimal amount = workspace.getMonthlyFee().multiply(new BigDecimal("20"))
                 .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+        var existing = payoutRepository.findByWorkspaceIdAndEmployeeIdAndRoleAndServiceMonthNumberIsNullAndComponent(
+                workspace.getId(), employee.getId(), role, component);
+        if (existing.isPresent()) {
+            Payout payout = existing.get();
+            if (payout.getStatus() == Payout.PayoutStatus.PENDING) {
+                payout.setAmount(amount);
+                payout.setCurrency(workspace.getCurrency());
+                payout.setDueDate(firstMonthPayment.getDueDate());
+                payoutRepository.save(payout);
+            }
+            return;
+        }
         payoutRepository.save(Payout.builder()
                 .workspace(workspace)
                 .employee(employee)

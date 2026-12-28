@@ -34,8 +34,8 @@ export interface Workspace {
   currency: Currency;
   trialStartDate: string | null;
   paidServiceStartDate: string | null;
-  createdAt: string;
-  serviceStatus: 'IN_PROGRESS' | 'TRIAL_REVIEW' | 'SCHEDULED' | 'AWAITING_PAYMENT' | 'PAYMENT_OVERDUE' | 'ACTIVE' | 'PAUSED' | 'DECLINED';
+  createdAt: string | null;
+  serviceStatus: 'IN_PROGRESS' | 'TRIAL_REVIEW' | 'SCHEDULED' | 'AWAITING_PAYMENT' | 'PAYMENT_OVERDUE' | 'ACTIVE' | 'PAUSED' | 'DECLINED' | 'ENDED';
 }
 
 export interface UpdateServiceDatesInput {

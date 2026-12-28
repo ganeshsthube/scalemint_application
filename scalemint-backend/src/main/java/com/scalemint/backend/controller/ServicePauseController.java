@@ -3,6 +3,8 @@ package com.scalemint.backend.controller;
 import com.scalemint.backend.dto.ServicePauseResponse;
 import com.scalemint.backend.dto.CreateServicePauseRequest;
 import com.scalemint.backend.service.ServicePauseService;
+import com.scalemint.backend.service.ClientPaymentService;
+import com.scalemint.backend.service.PayoutService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -17,6 +19,8 @@ import java.util.UUID;
 public class ServicePauseController {
 
     private final ServicePauseService servicePauseService;
+    private final ClientPaymentService clientPaymentService;
+    private final PayoutService payoutService;
 
     @GetMapping("/pauses")
     @PreAuthorize("hasRole('ADMIN') or (hasRole('CLIENT') and #workspaceId == authentication.principal.workspaceId)")
@@ -34,6 +38,8 @@ public class ServicePauseController {
     @PostMapping("/pauses/active/resume")
     @PreAuthorize("hasRole('ADMIN')")
     public ServicePauseResponse resume(@PathVariable UUID workspaceId) {
-        return servicePauseService.resume(workspaceId);
+        ServicePauseResponse result = clientPaymentService.resumeService(workspaceId);
+        if (result.getResumedAt() != null) payoutService.generateForWorkspace(workspaceId);
+        return result;
     }
 }

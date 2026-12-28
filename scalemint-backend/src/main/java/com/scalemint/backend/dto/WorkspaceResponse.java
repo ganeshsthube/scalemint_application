@@ -51,6 +51,6 @@ public class WorkspaceResponse {
     // Separate from lifecycleStage (the sales-pipeline stage) - this is specifically "is paid
     // service actually running right now," derived from pauses + whether month 1 has been paid.
     public enum ServiceStatus {
-        IN_PROGRESS, TRIAL_REVIEW, SCHEDULED, AWAITING_PAYMENT, PAYMENT_OVERDUE, ACTIVE, PAUSED, DECLINED
+        IN_PROGRESS, TRIAL_REVIEW, SCHEDULED, AWAITING_PAYMENT, PAYMENT_OVERDUE, ACTIVE, PAUSED, DECLINED, ENDED
     }
 }

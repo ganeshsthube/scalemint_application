@@ -207,6 +207,10 @@ async function resumeWorkspaceService(workspaceId: string): Promise<ServicePause
   return (await api.post<ServicePause>(`/workspaces/${workspaceId}/pauses/active/resume`)).data;
 }
 
+async function endWorkspaceService(workspaceId: string): Promise<void> {
+  await api.post(`/workspaces/${workspaceId}/client-payments/end-service`);
+}
+
 type WebhookKey = { webhookKey: string | null };
 type LifecycleHistoryEntry = { id: string; stage: LifecycleStage; occurredAt: string; event: string };
 
@@ -261,6 +265,7 @@ export function WorkspaceDetailPage() {
   const [continueDateInput, setContinueDateInput] = useState('');
   const [continueAmountInput, setContinueAmountInput] = useState('');
   const [continueError, setContinueError] = useState<string | null>(null);
+  const [endServiceConfirmOpen, setEndServiceConfirmOpen] = useState(false);
   const [paymentStatusError, setPaymentStatusError] = useState<string | null>(null);
   const [pauseFormOpen, setPauseFormOpen] = useState(false);
   const [pauseReasonInput, setPauseReasonInput] = useState('');
@@ -540,6 +545,7 @@ export function WorkspaceDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['workspace-lifecycle-history', id] });
       queryClient.invalidateQueries({ queryKey: ['next-boundary', id] });
       queryClient.invalidateQueries({ queryKey: ['client-payments', id] });
+      queryClient.invalidateQueries({ queryKey: ['payouts', 'workspace', id] });
       setPauseError(null);
     },
     onError: (error: unknown) => {
@@ -551,6 +557,7 @@ export function WorkspaceDetailPage() {
     mutationFn: () => continueService(id!, continueDateInput, Number(continueAmountInput)),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['client-payments', id] });
+      queryClient.invalidateQueries({ queryKey: ['payouts', 'workspace', id] });
       queryClient.invalidateQueries({ queryKey: ['pauses', id] });
       queryClient.invalidateQueries({ queryKey: ['workspace', id] });
       queryClient.invalidateQueries({ queryKey: ['workspace-lifecycle-history', id] });
@@ -565,6 +572,16 @@ export function WorkspaceDetailPage() {
         (error as { response?: { data?: { error?: string } } })?.response?.data?.error ||
         "Couldn't confirm continuation.";
       setContinueError(message);
+    },
+  });
+
+  const endServiceMutation = useMutation({
+    mutationFn: () => endWorkspaceService(id!),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['workspace', id] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-lifecycle-history', id] });
+      queryClient.invalidateQueries({ queryKey: ['pauses', id] });
+      setEndServiceConfirmOpen(false);
     },
   });
 
@@ -688,13 +705,12 @@ export function WorkspaceDetailPage() {
   );
   const canSeeLeadAnalytics = isAdmin || isClient || isAssignedMediaBuyer;
 
-  // The next renewal can only be confirmed once the current, already-paid-for period has
-  // actually run its course - nextBoundary comes straight from the backend, which already
-  // factors in any mid-cycle pause duration since the last confirmed payment.
+  // Renewal or end-of-service decisions are available at the current month boundary.
   const todayStr = todayLocalStr();
   const scheduledPause = !!activePause && activePause.pausedAt > todayStr;
-  const canContinueService = !!nextBoundary && todayStr >= nextBoundary;
-  const canManuallyPauseService = isAdmin
+  const serviceEnded = workspace?.serviceStatus === 'ENDED';
+  const canContinueService = !serviceEnded && !!nextBoundary && todayStr >= nextBoundary;
+  const canManuallyPauseService = !serviceEnded && isAdmin
     && !!workspace?.paidServiceStartDate
     && workspace.paidServiceStartDate <= todayStr
     && !!nextBoundary
@@ -776,11 +792,11 @@ export function WorkspaceDetailPage() {
               <h2 className="text-base font-semibold text-slate-900">Client onboarding checklist</h2>
               {checklist && checklist.length > 0 ? <>
                 <p className="mt-0.5 text-sm text-slate-600">
-                  {checklist.filter(item => item.status === 'DONE').length} of {checklist.length} steps complete
-                  {checklist.some(item => item.status !== 'DONE') && <> <span className="text-slate-400">·</span> Next: {checklist.find(item => item.status !== 'DONE')?.itemName}</>}
+                  {checklist.filter(item => item.status === 'DONE' || item.status === 'NOT_APPLICABLE').length} of {checklist.length} steps resolved
+                  {checklist.some(item => item.status === 'PENDING') && <> <span className="text-slate-400">·</span> Next: {checklist.find(item => item.status === 'PENDING')?.itemName}</>}
                 </p>
-                <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Client onboarding progress" aria-valuemin={0} aria-valuemax={checklist.length} aria-valuenow={checklist.filter(item => item.status === 'DONE').length}>
-                  <div className="h-full rounded-full bg-emerald-600 transition-[width]" style={{ width: `${(checklist.filter(item => item.status === 'DONE').length / checklist.length) * 100}%` }} />
+                <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Client onboarding progress" aria-valuemin={0} aria-valuemax={checklist.length} aria-valuenow={checklist.filter(item => item.status === 'DONE' || item.status === 'NOT_APPLICABLE').length}>
+                  <div className="h-full rounded-full bg-emerald-600 transition-[width]" style={{ width: `${(checklist.filter(item => item.status === 'DONE' || item.status === 'NOT_APPLICABLE').length / checklist.length) * 100}%` }} />
                 </div>
               </> : <p className="mt-0.5 text-sm text-slate-600">Track setup tasks and review each onboarding step.</p>}
             </div>
@@ -1242,6 +1258,8 @@ export function WorkspaceDetailPage() {
                   </p>
                 ) : workspace?.serviceStatus === 'DECLINED' ? (
                   <p className="mt-1 text-sm font-medium text-gray-600">Client declined after the trial — no paid service is scheduled.</p>
+                ) : workspace?.serviceStatus === 'ENDED' ? (
+                  <p className="mt-1 text-sm font-medium text-gray-600">Paid service has ended. No future client payment or employee payout month will be created.</p>
                 ) : workspace?.serviceStatus === 'PAUSED' ? (
                   <p className="mt-1 text-sm font-medium text-amber-700">
                     ⏸ Paused{activePause && ` since ${formatDateOnly(activePause.pausedAt)}`}
@@ -1250,10 +1268,10 @@ export function WorkspaceDetailPage() {
                 ) : workspace?.serviceStatus === 'ACTIVE' ? (
                   <p className="mt-1 text-sm font-medium text-green-700">✓ Active</p>
                 ) : (
-                  <p className="mt-1 text-sm font-medium text-gray-500">⏳ In Process</p>
+                  <p className="mt-1 text-sm font-medium text-gray-500">{trial?.outcome == null && trial?.startedAt ? 'Free trial active' : 'In Process'}</p>
                 )}
               </div>
-              {isAdmin && activePause ? (
+              {isAdmin && activePause && !serviceEnded ? (
                 <button
                   type="button"
                   onClick={() => { setPauseError(null); resumeServiceMutation.mutate(); }}
@@ -1271,6 +1289,13 @@ export function WorkspaceDetailPage() {
                   {pauseFormOpen ? 'Cancel pause' : 'Pause service'}
                 </button>
               ) : null}
+              {isAdmin && workspace?.serviceStatus === 'PAUSED' && (
+                <button
+                  type="button"
+                  onClick={() => setEndServiceConfirmOpen(true)}
+                  className="ml-2 rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                >Decline future service</button>
+              )}
             </div>
 
             {pauseFormOpen && isAdmin && !activePause && (
@@ -1331,17 +1356,24 @@ export function WorkspaceDetailPage() {
             <div className="mb-6">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                  Client Payments (drives employee payouts below)
+                  Client payments and employee payouts
                 </h3>
                 {paymentStatusError && <p className="text-xs text-red-600">{paymentStatusError}</p>}
-                {canContinueService ? (
-                  <button
-                    type="button"
-                    onClick={() => (continueFormOpen ? setContinueFormOpen(false) : openContinueForm())}
-                    className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                  >
-                    {continueFormOpen ? 'Cancel' : 'Continue Service'}
-                  </button>
+                {canContinueService && !activePause ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => (continueFormOpen ? setContinueFormOpen(false) : openContinueForm())}
+                      className="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+                    >
+                      {continueFormOpen ? 'Cancel' : 'Continue next month'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEndServiceConfirmOpen(true)}
+                      className="rounded-md border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                    >Decline future service</button>
+                  </div>
                 ) : (
                   nextBoundary && (
                     <span className="text-xs text-gray-400">
@@ -1357,27 +1389,21 @@ export function WorkspaceDetailPage() {
                   className="mb-3 flex flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-4"
                 >
                   <div>
-                    <label className="mb-1 block text-xs text-gray-500">Next due date</label>
+                    <label className="mb-1 block text-xs text-gray-500">Next service month starts</label>
                     <input
                       type="date"
                       value={continueDateInput}
-                      onChange={(e) => setContinueDateInput(e.target.value)}
-                      min={todayStr}
-                      required
-                      autoFocus
-                      className="rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-500 focus:outline-none"
+                      readOnly
+                      className="rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs text-gray-500">Amount to charge ({CURRENCY_SYMBOLS[currency]})</label>
+                    <label className="mb-1 block text-xs text-gray-500">Monthly fee ({CURRENCY_SYMBOLS[currency]})</label>
                     <input
                       type="number"
-                      min="0"
-                      step="0.01"
                       value={continueAmountInput}
-                      onChange={(e) => setContinueAmountInput(e.target.value)}
-                      required
-                      className="w-32 rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-gray-500 focus:outline-none"
+                      readOnly
+                      className="w-32 rounded-md border border-gray-300 bg-gray-50 px-3 py-2 text-sm"
                     />
                   </div>
                   <button
@@ -1385,7 +1411,7 @@ export function WorkspaceDetailPage() {
                     disabled={continueServiceMutation.isPending}
                     className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
                   >
-                    {continueServiceMutation.isPending ? 'Saving...' : 'Confirm'}
+                    {continueServiceMutation.isPending ? 'Saving...' : 'Confirm continuation'}
                   </button>
                   {continueError && <p className="w-full text-sm text-red-600">{continueError}</p>}
                 </form>
@@ -1509,7 +1535,7 @@ export function WorkspaceDetailPage() {
                                 onClick={() => {
                                   const reason = window.prompt('Why does this received payment need correction?');
                                   if (!reason?.trim()) return;
-                                  if (window.confirm('This returns the client payment to Pending and removes related unpaid employee payouts. Continue?')) {
+                                  if (window.confirm('This returns the client payment to Pending. Employee payout entries remain because the service month was recorded. Continue?')) {
                                     paymentReversalMutation.mutate({ paymentId: payment.id, reason: reason.trim() });
                                   }
                                 }}
@@ -1567,6 +1593,19 @@ export function WorkspaceDetailPage() {
                   </tbody>
                 </table>
               </div>
+              {endServiceConfirmOpen && (canContinueService || workspace?.serviceStatus === 'PAUSED') && (
+                <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="end-service-title">
+                  <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 shadow-xl">
+                    <h3 id="end-service-title" className="text-base font-semibold text-gray-900">Decline future service?</h3>
+                    <p className="mt-2 text-sm text-gray-600">ScaleMint will stop creating future client invoices and employee payouts. Existing payment and payout history will stay recorded.</p>
+                    {endServiceMutation.isError && <p role="alert" className="mt-3 text-sm text-red-700">{(endServiceMutation.error as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not end service.'}</p>}
+                    <div className="mt-4 flex justify-end gap-2">
+                      <button type="button" onClick={() => setEndServiceConfirmOpen(false)} className="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700">Keep service</button>
+                      <button type="button" onClick={() => endServiceMutation.mutate()} disabled={endServiceMutation.isPending} className="rounded-md bg-red-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{endServiceMutation.isPending ? 'Saving…' : 'Decline future service'}</button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

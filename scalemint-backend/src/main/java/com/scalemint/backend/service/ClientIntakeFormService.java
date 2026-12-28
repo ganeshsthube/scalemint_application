@@ -65,8 +65,6 @@ public class ClientIntakeFormService {
 
         if (request.getDomainAccessStatus() != null) form.setDomainAccessStatus(blankToNull(request.getDomainAccessStatus()));
         if (request.getDomainAccessNotes() != null) form.setDomainAccessNotes(blankToNull(request.getDomainAccessNotes()));
-        if (request.getGbpAccessStatus() != null) form.setGbpAccessStatus(blankToNull(request.getGbpAccessStatus()));
-        if (request.getGbpAccessNotes() != null) form.setGbpAccessNotes(blankToNull(request.getGbpAccessNotes()));
         if (request.getPublicBusinessName() != null) form.setPublicBusinessName(blankToNull(request.getPublicBusinessName()));
         if (request.getTimeZone() != null) form.setTimeZone(blankToNull(request.getTimeZone()));
         if (request.getLanguages() != null) form.setLanguages(blankToNull(request.getLanguages()));

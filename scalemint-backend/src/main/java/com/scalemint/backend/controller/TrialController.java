@@ -46,6 +46,6 @@ public class TrialController {
     @PatchMapping("/outcome")
     @PreAuthorize("hasRole('ADMIN')")
     public TrialResponse updateOutcome(@PathVariable UUID workspaceId, @Valid @RequestBody UpdateTrialOutcomeRequest request) {
-        return trialService.updateOutcome(workspaceId, request.getOutcome());
+        return trialService.updateOutcome(workspaceId, request.getOutcome(), request.getPaidServiceStartDate());
     }
 }

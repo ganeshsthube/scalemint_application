@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getAll } from '../lib/api';
@@ -12,9 +12,15 @@ import type { SignaturePlacement } from '../lib/signature';
 import type { ChecklistItem, ChecklistStepCheck, ItemStatus } from '../types/checklist';
 import type { Contract, ContractType } from '../types/contract';
 import type { ClientIntakeForm } from '../types/intakeForm';
+import type { Workspace } from '../types/workspace';
 
 async function fetchChecklist(workspaceId: string): Promise<ChecklistItem[]> {
   return getAll(`/workspaces/${workspaceId}/checklist`);
+}
+
+async function fetchWorkspace(workspaceId: string): Promise<Workspace> {
+  const response = await api.get<Workspace>(`/workspaces/${workspaceId}`);
+  return response.data;
 }
 
 async function updateStatus(itemId: string, status: ItemStatus): Promise<ChecklistItem> {
@@ -169,6 +175,8 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
   const [documentViewPending, setDocumentViewPending] = useState(false);
   const [documentViewError, setDocumentViewError] = useState<string | null>(null);
   const [trialLaunchFormOpen, setTrialLaunchFormOpen] = useState(false);
+  const [paidServiceStartDate, setPaidServiceStartDate] = useState('');
+  const [paidServiceStartDateTouched, setPaidServiceStartDateTouched] = useState(false);
 
   async function handleViewDocument(contractId: string) {
     setDocumentViewPending(true);
@@ -239,6 +247,30 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
     enabled: !!id && (isTrialStartedStep || isContinuationStep),
     retry: false,
   });
+
+  const { data: workspace } = useQuery({
+    queryKey: ['workspace', id],
+    queryFn: () => fetchWorkspace(id!),
+    enabled: !!id && isContinuationStep,
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (!trial || !workspace || paidServiceStartDateTouched) return;
+    const zone = trial.timeZone ?? getBrowserTimezone();
+    const todayParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const today = `${todayParts.find((part) => part.type === 'year')?.value}-${todayParts.find((part) => part.type === 'month')?.value}-${todayParts.find((part) => part.type === 'day')?.value}`;
+    const fallbackDate = trial.endDate > today ? trial.endDate : today;
+    // Service Tracking can hold an admin-approved date different from the estimate.
+    // Keep that value as the default instead of silently replacing it with today.
+    setPaidServiceStartDate(workspace.paidServiceStartDate ?? fallbackDate);
+  }, [trial, workspace, paidServiceStartDateTouched]);
+  const paidServiceStartMin = trial?.endDate;
   const trialErrorStatus = (trialError as { response?: { status?: number } } | null)?.response?.status;
 
   const { data: intakeForm } = useQuery({
@@ -295,8 +327,8 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
     && (!intakeForm || !intakeForm.readyForClientInfoCompletion);
 
   const trialOutcomeMutation = useMutation({
-    mutationFn: async (outcome: 'CONVERTED' | 'DECLINED') =>
-      (await api.patch<TrialInfo>(`/workspaces/${id}/trial/outcome`, { outcome })).data,
+    mutationFn: async (decision: { outcome: 'CONVERTED' | 'DECLINED'; paidServiceStartDate?: string }) =>
+      (await api.patch<TrialInfo>(`/workspaces/${id}/trial/outcome`, decision)).data,
     onSuccess: (savedTrial) => {
       queryClient.setQueryData(['trial', id], savedTrial);
       queryClient.invalidateQueries({ queryKey: ['trial', id] });
@@ -304,6 +336,7 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
       queryClient.invalidateQueries({ queryKey: ['workspace-lifecycle-history', id] });
       queryClient.invalidateQueries({ queryKey: ['client-payments', id] });
       queryClient.invalidateQueries({ queryKey: ['payouts', 'workspace', id] });
+      queryClient.invalidateQueries({ queryKey: ['checklist', id] });
     },
   });
 
@@ -366,10 +399,10 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
             <div className="flex shrink-0 items-center gap-2">
             <span
               className={`rounded-full px-3 py-1 text-xs font-medium ${
-                item.status === 'DONE' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'
+                item.status === 'DONE' ? 'bg-green-100 text-green-800' : item.status === 'NOT_APPLICABLE' ? 'bg-slate-100 text-slate-600' : 'bg-gray-100 text-gray-600'
               }`}
             >
-              {item.status}
+              {item.status === 'NOT_APPLICABLE' ? 'NOT NEEDED' : item.status}
             </span>
             {isModal && <button type="button" onClick={props.onClose} aria-label="Close milestone" className="flex h-8 w-8 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900">×</button>}
             </div>
@@ -608,12 +641,25 @@ export function ChecklistStepDetailPage(props: ChecklistStepDetailPageProps = {}
               {trial && trial.outcome == null && trial.daysRemaining === 0 && isAdmin && (
                 <div className="rounded-lg border border-gray-200 bg-white p-4">
                   <p className="text-sm font-semibold text-gray-900">Trial review decision</p>
-                  <p className="mt-1 text-sm text-gray-600">Choose what the client decided. Continuing creates the first paid-service payment; declining records the trial payout and closes the paid-service path.</p>
+                  <p className="mt-1 text-sm text-gray-600">Choose the client’s decision. If they continue, confirm the paid-service start date. The date saved in Service Tracking is prefilled, and ScaleMint uses it for the first client payment and employee payout entries.</p>
+                  <label className="mt-3 block max-w-xs text-xs font-medium text-gray-600">
+                    Paid service start date
+                    <input
+                      type="date"
+                      value={paidServiceStartDate}
+                      min={paidServiceStartMin}
+                      onChange={(event) => {
+                        setPaidServiceStartDateTouched(true);
+                        setPaidServiceStartDate(event.target.value);
+                      }}
+                      className="mt-1 min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900"
+                    />
+                  </label>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <button type="button" onClick={() => trialOutcomeMutation.mutate('CONVERTED')} disabled={trialOutcomeMutation.isPending} className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
+                    <button type="button" onClick={() => trialOutcomeMutation.mutate({ outcome: 'CONVERTED', paidServiceStartDate })} disabled={trialOutcomeMutation.isPending || !paidServiceStartDate} className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
                       {trialOutcomeMutation.isPending ? 'Saving…' : 'Client will continue'}
                     </button>
-                    <button type="button" onClick={() => trialOutcomeMutation.mutate('DECLINED')} disabled={trialOutcomeMutation.isPending} className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                    <button type="button" onClick={() => trialOutcomeMutation.mutate({ outcome: 'DECLINED' })} disabled={trialOutcomeMutation.isPending} className="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
                       Client declined
                     </button>
                   </div>

@@ -43,12 +43,14 @@ public class TrialService {
     private final UserRepository userRepository;
     private final NotificationService notificationService;
     private final ResendEmailService emailService;
+    private final ChecklistItemService checklistItemService;
 
     @Transactional
     public TrialResponse start(java.util.UUID workspaceId, CreateTrialRequest request) {
         BusinessWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspaceId));
         assertCanAccessWorkspace(workspaceId);
+        checklistItemService.assertTrialCanStart(workspaceId);
 
         if (!Integer.valueOf(15).equals(request.getDurationDays())) {
             throw new IllegalArgumentException("ScaleMint trials must be 15 days");
@@ -180,7 +182,7 @@ public class TrialService {
     }
 
     @Transactional
-    public TrialResponse updateOutcome(java.util.UUID workspaceId, Trial.TrialOutcome outcome) {
+    public TrialResponse updateOutcome(java.util.UUID workspaceId, Trial.TrialOutcome outcome, LocalDate requestedServiceStartDate) {
         BusinessWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspaceId));
         Trial trial = trialRepository.findByWorkspaceId(workspaceId)
@@ -193,12 +195,21 @@ public class TrialService {
             if (trial.getOutcome() == outcome) return new TrialResponse(trial);
             throw new IllegalArgumentException("The trial decision has already been recorded");
         }
+        checklistItemService.assertTrialDecisionCanBeRecorded(workspaceId);
         if (trial.getEndsAt() != null && Instant.now().isBefore(trial.getEndsAt())) {
             throw new IllegalArgumentException("The Continue or Decline decision can be recorded after the 15-day trial ends");
         }
         if (outcome == Trial.TrialOutcome.CONVERTED
                 && (workspace.getMonthlyFee() == null || workspace.getMonthlyFee().signum() <= 0)) {
             throw new IllegalArgumentException("Set the paid-service monthly fee before confirming that the client will continue");
+        }
+        if (outcome == Trial.TrialOutcome.CONVERTED) {
+            if (requestedServiceStartDate == null) {
+                throw new IllegalArgumentException("Choose the paid-service start date before confirming Continue");
+            }
+            if (requestedServiceStartDate.isBefore(trial.getEndDate())) {
+                throw new IllegalArgumentException("Paid service cannot start before the trial end date " + trial.getEndDate());
+            }
         }
         if (outcome == Trial.TrialOutcome.DECLINED
                 && assignmentRepository.findByWorkspaceIdAndRole(workspaceId, "MEDIA_BUYER").isEmpty()) {
@@ -218,9 +229,9 @@ public class TrialService {
         trial.setOutcomeAt(Instant.now());
         if (outcome == Trial.TrialOutcome.DECLINED) {
             workspace.setPaidServiceStartDate(null);
-        } else if (workspace.getPaidServiceStartDate() == null
-                || workspace.getPaidServiceStartDate().isBefore(trial.getEndDate())) {
-            workspace.setPaidServiceStartDate(trial.getEndDate());
+            checklistItemService.markPaidServiceStepsNotApplicable(workspaceId);
+        } else {
+            workspace.setPaidServiceStartDate(requestedServiceStartDate);
         }
         Trial saved = trialRepository.save(trial);
 

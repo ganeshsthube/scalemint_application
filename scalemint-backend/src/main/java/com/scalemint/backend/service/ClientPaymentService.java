@@ -2,6 +2,7 @@ package com.scalemint.backend.service;
 
 import com.scalemint.backend.dto.ClientPaymentResponse;
 import com.scalemint.backend.dto.ContinueServiceRequest;
+import com.scalemint.backend.dto.ServicePauseResponse;
 import com.scalemint.backend.dto.UpdateClientPaymentRequest;
 import com.scalemint.backend.entity.BusinessWorkspace;
 import com.scalemint.backend.entity.ClientPayment;
@@ -35,9 +36,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Tracks the client's own recurring monthly payments to ScaleMint. This is the gate for
- * media buyer payouts: a month's payout is only generated once that month's client
- * payment has been marked RECEIVED, not just because the calendar date has passed.
+ * Tracks the client's recurring monthly payments to ScaleMint. A confirmed service month
+ * creates its client invoice and employee payout entries together; collection status is
+ * tracked separately and does not decide whether the employee compensation entry exists.
  *
  * Month 1 is generated from paidServiceStartDate (normally 15 days after trial start).
  * Every month after that requires an admin
@@ -86,10 +87,26 @@ public class ClientPaymentService {
             throw new IllegalArgumentException("Received payments cannot be changed back to pending. Use Correct payment and provide a reason.");
         }
 
-        if (status == ClientPayment.PaymentStatus.RECEIVED && payment.getMonthNumber() == 1
-                && trialRepository.findByWorkspaceId(payment.getWorkspace().getId())
-                .map(trial -> trial.getOutcome() != Trial.TrialOutcome.CONVERTED).orElse(false)) {
-            throw new IllegalArgumentException("The client must choose to continue after the trial before paid-service payment can be received");
+        if (status == ClientPayment.PaymentStatus.RECEIVED && payment.getMonthNumber() == 1) {
+            Trial trial = trialRepository.findByWorkspaceId(payment.getWorkspace().getId()).orElse(null);
+            if (trial != null && trial.getOutcome() != Trial.TrialOutcome.CONVERTED) {
+                throw new IllegalArgumentException("The client must choose to continue after the trial before paid-service payment can be received");
+            }
+            List<ChecklistItem> checklist = checklistItemRepository
+                    .findByWorkspaceIdOrderBySortOrderAsc(payment.getWorkspace().getId());
+            ChecklistItem paymentStep = checklist.stream()
+                    .filter(item -> "First month payment received".equals(item.getItemName()))
+                    .findFirst().orElse(null);
+            if (paymentStep != null) {
+                int paymentStepIndex = checklist.indexOf(paymentStep);
+                for (int i = 0; i < paymentStepIndex; i++) {
+                    ChecklistItem previous = checklist.get(i);
+                    if (previous.getStatus() != ChecklistItem.ItemStatus.DONE
+                            && previous.getStatus() != ChecklistItem.ItemStatus.NOT_APPLICABLE) {
+                        throw new IllegalArgumentException("Complete the previous checklist step first: " + previous.getItemName());
+                    }
+                }
+            }
         }
 
         ClientPayment.PaymentStatus previousStatus = payment.getStatus();
@@ -152,7 +169,8 @@ public class ClientPaymentService {
         if (relatedPayouts.stream().anyMatch(payout -> payout.getStatus() == com.scalemint.backend.entity.Payout.PayoutStatus.PAID)) {
             throw new IllegalArgumentException("A related employee payout is already paid. Resolve that payout before correcting this client payment.");
         }
-        payoutRepository.deleteAll(relatedPayouts);
+        // Employee service compensation remains recorded if the client payment needs a
+        // correction. Reversing client cash receipt must not erase work already performed.
 
         payment.setStatus(ClientPayment.PaymentStatus.PENDING);
         payment.setReceivedAt(null);
@@ -281,13 +299,16 @@ public class ClientPaymentService {
                 .build());
     }
 
-    // Admin-confirmed renewal: the exact due date and amount are whatever the admin enters
-    // here, not computed - this is what replaces the old auto-generation for month 2+, and
-    // what closes out any pause (manual or auto-created) using the confirmed date.
+    // Continuing always starts the next paid month at the natural month boundary (or today
+    // if the decision is recorded after that boundary). Amount comes from the workspace fee.
     @Transactional
     public ClientPaymentResponse continueService(UUID workspaceId, ContinueServiceRequest request) {
         BusinessWorkspace workspace = workspaceRepository.findByIdForUpdate(workspaceId)
                 .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspaceId));
+        if (workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.CHURNED
+                || workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.COMPLETED) {
+            throw new IllegalArgumentException("Ended service cannot be continued. Start a new service agreement first.");
+        }
 
         List<ClientPayment> existingPayments = clientPaymentRepository.findByWorkspaceIdOrderByMonthNumberAsc(workspaceId);
         if (existingPayments.isEmpty()) {
@@ -314,22 +335,76 @@ public class ClientPaymentService {
             throw new IllegalArgumentException(
                     "The current period runs through " + naturalBoundary + " - continuation can't be confirmed yet");
         }
-        // A due date can only ever be today or in the future - never a backdate.
-        if (request.getDueDate().isBefore(today)) {
-            throw new IllegalArgumentException("Due date can't be in the past");
-        }
+        LocalDate nextStartDate = naturalBoundary.isBefore(today) ? today : naturalBoundary;
+        java.math.BigDecimal nextAmount = workspace.getMonthlyFee() != null ? workspace.getMonthlyFee() : latest.getAmount();
 
         ClientPayment saved = clientPaymentRepository.save(ClientPayment.builder()
                 .workspace(workspace)
                 .monthNumber(nextMonth)
-                .amount(request.getAmount())
-                .dueDate(request.getDueDate())
+                .amount(nextAmount)
+                .dueDate(nextStartDate)
                 .status(ClientPayment.PaymentStatus.PENDING)
                 .build());
 
-        servicePauseService.resolveActivePauseIfAny(workspaceId, request.getDueDate());
+        servicePauseService.resolveActivePauseIfAny(workspaceId, nextStartDate);
 
         return new ClientPaymentResponse(saved);
+    }
+
+    /** Resume an actual pause and create the next client invoice for the resume date. */
+    @Transactional
+    public ServicePauseResponse resumeService(UUID workspaceId) {
+        BusinessWorkspace workspace = workspaceRepository.findByIdForUpdate(workspaceId)
+                .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspaceId));
+        if (workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.CHURNED
+                || workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.COMPLETED) {
+            throw new IllegalArgumentException("Ended service cannot be resumed");
+        }
+
+        ServicePauseResponse pause = servicePauseService.resume(workspaceId);
+        if (pause.getResumedAt() == null) return pause; // This only cancelled a future scheduled pause.
+
+        List<ClientPayment> payments = clientPaymentRepository.findByWorkspaceIdOrderByMonthNumberAsc(workspaceId);
+        ClientPayment latest = payments.stream()
+                .max(java.util.Comparator.comparingInt(ClientPayment::getMonthNumber))
+                .orElseThrow(() -> new IllegalArgumentException("A paid-service month must exist before service can resume"));
+        int nextMonth = latest.getMonthNumber() + 1;
+        if (payments.stream().anyMatch(payment -> payment.getMonthNumber() == nextMonth)) {
+            throw new IllegalArgumentException("The next service month already has a payment entry. Review it before resuming.");
+        }
+        java.math.BigDecimal amount = workspace.getMonthlyFee() != null ? workspace.getMonthlyFee() : latest.getAmount();
+        clientPaymentRepository.save(ClientPayment.builder()
+                .workspace(workspace)
+                .monthNumber(nextMonth)
+                .amount(amount)
+                .dueDate(pause.getResumedAt())
+                .status(ClientPayment.PaymentStatus.PENDING)
+                .build());
+        lifecycleService.changeStage(workspace, BusinessWorkspace.LifecycleStage.ACTIVE_CLIENT, "SERVICE_RESUMED_WITH_NEW_PERIOD");
+        workspaceRepository.save(workspace);
+        return pause;
+    }
+
+    /** End paid service at a period boundary without creating another invoice or payout month. */
+    @Transactional
+    public void endService(UUID workspaceId) {
+        BusinessWorkspace workspace = workspaceRepository.findByIdForUpdate(workspaceId)
+                .orElseThrow(() -> new EntityNotFoundException("Workspace not found: " + workspaceId));
+        if (workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.CHURNED
+                || workspace.getLifecycleStage() == BusinessWorkspace.LifecycleStage.COMPLETED) return;
+        Trial trial = trialRepository.findByWorkspaceId(workspaceId).orElse(null);
+        if (trial != null && trial.getOutcome() != Trial.TrialOutcome.CONVERTED) {
+            throw new IllegalArgumentException("Only paid service can be ended here. Use the trial decision to decline a trial.");
+        }
+        ClientPayment latest = clientPaymentRepository.findTopByWorkspaceIdOrderByMonthNumberDesc(workspaceId)
+                .orElseThrow(() -> new IllegalArgumentException("A paid-service month must exist before service can be ended"));
+        LocalDate today = LocalDate.now(serviceZone(workspaceId));
+        if (workspace.getLifecycleStage() != BusinessWorkspace.LifecycleStage.PAUSED
+                && today.isBefore(computeNextBoundary(workspaceId, latest))) {
+            throw new IllegalArgumentException("Service can end after the current paid month finishes");
+        }
+        lifecycleService.changeStage(workspace, BusinessWorkspace.LifecycleStage.CHURNED, "PAID_SERVICE_ENDED_BY_CLIENT");
+        workspaceRepository.save(workspace);
     }
 
     // What the frontend displays/pre-fills before the admin confirms continuation - the

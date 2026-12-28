@@ -43,7 +43,8 @@ class LeadIntakeMappingTest {
 
     @BeforeEach
     void setUp() {
-        service = new LeadService(leads, mock(LeadContactAttemptRepository.class), mock(LeadFollowUpRepository.class),
+        service = new LeadService(mock(LeadIntakeMappingService.class), leads,
+                mock(LeadContactAttemptRepository.class), mock(LeadFollowUpRepository.class),
                 workspaces, mock(WorkspaceAssignmentRepository.class), mock(LeadNotificationService.class), campaigns,
                 mock(LeadStageHistoryRepository.class), mock(NotificationService.class), users);
         workspace = BusinessWorkspace.builder().id(UUID.randomUUID()).businessName("Intake test workspace").build();

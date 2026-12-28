@@ -36,6 +36,12 @@ async function createWorkspace(input: CreateWorkspaceInput): Promise<Workspace> 
 const CAN_CREATE_WORKSPACE_ROLES = ['ADMIN'];
 const EMPLOYEE_ROLES = ['SALES_CLOSER', 'ACCOUNT_MANAGER', 'MEDIA_BUYER', 'DEVELOPER', 'DESIGNER', 'CUSTOM_EMPLOYEE'];
 
+function formatCreatedDate(value: string | null): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
+}
+
 export function WorkspacesPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -349,7 +355,7 @@ export function WorkspacesPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-gray-500">
-                    {new Date(workspace.createdAt).toLocaleDateString()}
+                    {formatCreatedDate(workspace.createdAt)}
                   </td>
                 </tr>
               ))}

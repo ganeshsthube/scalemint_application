@@ -36,8 +36,6 @@ const emptyForm: UpdateClientIntakeFormInput = {
   gbpDescription: '',
   domainAccessStatus: '',
   domainAccessNotes: '',
-  gbpAccessStatus: '',
-  gbpAccessNotes: '',
   websiteScope: 'Included',
   googleScope: 'Included',
   adsScope: 'Included',
@@ -326,7 +324,7 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
         )}
 
         <Section title="Access and verification">
-          <p className="text-sm text-gray-600">Send invitations through each platform. Record their status here. Keep passwords and verification codes out of this form.</p>
+          <p className="text-sm text-gray-600">Record access for the domain, hosting, Search Console, Analytics, and advertising accounts here. Keep passwords and verification codes out of this form.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             {form.websiteScope !== 'Out of scope' && <>
               {field('hostingProvider', 'Domain registrar and hosting provider')}
@@ -335,8 +333,6 @@ function WorkspaceIntakeForm({ workspaceId }: { workspaceId: string }) {
               {field('domainAccessNotes', 'Domain access notes', true)}
             </>}
             {form.googleScope !== 'Out of scope' && <>
-              {form.businessModel !== 'Online only' && choice('gbpAccessStatus', 'Google Business Profile Manager invitation', accessStages)}
-              {form.businessModel !== 'Online only' && field('gbpAccessNotes', 'Google profile access notes', true)}
               {choice('searchConsoleAccessStatus', 'Search Console access', accessStages)}
               {choice('analyticsAccessStatus', 'GA4 access', accessStages)}
             </>}

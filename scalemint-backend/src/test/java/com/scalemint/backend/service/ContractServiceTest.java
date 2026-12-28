@@ -8,6 +8,7 @@ import com.scalemint.backend.entity.User;
 import com.scalemint.backend.repository.BusinessWorkspaceRepository;
 import com.scalemint.backend.repository.ChecklistItemRepository;
 import com.scalemint.backend.repository.ContractRepository;
+import com.scalemint.backend.repository.TrialRepository;
 import com.scalemint.backend.repository.UserRepository;
 import com.scalemint.backend.repository.WorkspaceAssignmentRepository;
 import com.scalemint.backend.security.UserPrincipal;
@@ -28,9 +29,10 @@ class ContractServiceTest {
     private final ContractRepository contracts = mock(ContractRepository.class);
     private final ChecklistItemRepository items = mock(ChecklistItemRepository.class);
     private final DocumentSigningService documents = mock(DocumentSigningService.class);
-    private final ChecklistItemService checklist = mock(ChecklistItemService.class);
+    private final TrialRepository trials = mock(TrialRepository.class);
     private final ContractService service = new ContractService(contracts, mock(BusinessWorkspaceRepository.class),
-            items, mock(UserRepository.class), mock(WorkspaceAssignmentRepository.class), documents, checklist);
+            items, mock(UserRepository.class), trials, mock(WorkspaceAssignmentRepository.class), documents,
+            mock(WorkspaceLifecycleService.class));
 
     @AfterEach
     void clearAuthentication() {
@@ -38,10 +40,8 @@ class ContractServiceTest {
     }
 
     @Test
-    void incompletePrerequisitePreventsSigningAndAllWrites() {
+    void paidAgreementCannotBeSignedBeforeTrialConversion() {
         Contract contract = contractForCurrentClient(Contract.ContractStatus.SENT, ChecklistItem.ItemStatus.PENDING);
-        doThrow(new IllegalArgumentException("Complete previous steps"))
-                .when(checklist).assertPreviousStepsComplete(contract.getChecklistItem());
 
         assertThrows(IllegalArgumentException.class, () -> service.sign(contract.getId(), "Client",
                 List.of(mock(SignaturePlacementRequest.class)), "127.0.0.1"));
@@ -49,6 +49,7 @@ class ContractServiceTest {
         assertEquals(Contract.ContractStatus.SENT, contract.getStatus());
         verify(contracts, never()).save(any());
         verifyNoInteractions(documents, items);
+        verify(trials).findByWorkspaceId(contract.getWorkspace().getId());
     }
 
     @Test
@@ -60,7 +61,7 @@ class ContractServiceTest {
 
         assertEquals("Original signer", repeated.getSignedByName());
         verify(contracts, never()).save(any());
-        verifyNoInteractions(documents, items, checklist);
+        verifyNoInteractions(documents, items, trials);
     }
 
     private Contract contractForCurrentClient(Contract.ContractStatus contractStatus, ChecklistItem.ItemStatus itemStatus) {
@@ -71,7 +72,8 @@ class ContractServiceTest {
                 principal, null, principal.getAuthorities()));
         ChecklistItem item = ChecklistItem.builder().workspace(workspace).status(itemStatus).build();
         Contract contract = Contract.builder().id(UUID.randomUUID()).workspace(workspace)
-                .checklistItem(item).status(contractStatus).build();
+                .checklistItem(item).contractType(Contract.ContractType.PARTNERSHIP_AGREEMENT)
+                .status(contractStatus).build();
         when(contracts.findForSigning(contract.getId())).thenReturn(Optional.of(contract));
         return contract;
     }

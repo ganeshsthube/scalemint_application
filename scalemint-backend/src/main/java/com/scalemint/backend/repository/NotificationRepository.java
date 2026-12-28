@@ -13,4 +13,6 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     List<Notification> findByEventGroupId(UUID eventGroupId);
     long countByRecipientIdAndReadFalse(UUID recipientId);
     void deleteByMeetingIdIn(List<UUID> meetingIds);
+    void deleteByRecipientIdIn(List<UUID> recipientIds);
+    void deleteByLinkStartingWith(String linkPrefix);
 }

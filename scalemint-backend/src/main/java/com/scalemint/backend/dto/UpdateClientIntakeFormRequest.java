@@ -34,8 +34,6 @@ public class UpdateClientIntakeFormRequest {
 
     private String domainAccessStatus;
     private String domainAccessNotes;
-    private String gbpAccessStatus;
-    private String gbpAccessNotes;
     @jakarta.validation.constraints.Size(max = 4000)
     private String publicBusinessName;
     @jakarta.validation.constraints.Size(max = 4000)

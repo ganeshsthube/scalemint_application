@@ -58,7 +58,7 @@ public class ChecklistItem {
     }
 
     public enum ItemStatus {
-        PENDING, DONE
+        PENDING, DONE, NOT_APPLICABLE
     }
 
     public enum StepType {

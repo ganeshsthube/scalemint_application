@@ -62,10 +62,50 @@ public class ChecklistItemService {
     }
 
     @Transactional
+    public void assertTrialCanStart(UUID workspaceId) {
+        getForWorkspace(workspaceId); // Also seeds/repairs the canonical ordered checklist when needed.
+        List<ChecklistItem> items = checklistItemRepository.findByWorkspaceIdOrderBySortOrderAsc(workspaceId);
+        int trialIndex = indexOf(items, TRIAL_STARTED_STEP);
+        if (trialIndex < 0) throw new IllegalArgumentException("The Trial started checklist step is missing");
+        assertPreviousStepsResolved(items, trialIndex);
+    }
+
+    @Transactional
+    public void assertTrialDecisionCanBeRecorded(UUID workspaceId) {
+        getForWorkspace(workspaceId);
+        List<ChecklistItem> items = checklistItemRepository.findByWorkspaceIdOrderBySortOrderAsc(workspaceId);
+        int trialIndex = indexOf(items, TRIAL_STARTED_STEP);
+        if (trialIndex < 0 || items.get(trialIndex).getStatus() != ChecklistItem.ItemStatus.DONE) {
+            throw new IllegalArgumentException("Record the first ad delivery and complete the Trial started checklist step before choosing Continue or Decline");
+        }
+    }
+
+    @Transactional
     public ChecklistItemResponse updateStatus(UUID itemId, ChecklistItem.ItemStatus newStatus) {
+        if (newStatus == ChecklistItem.ItemStatus.NOT_APPLICABLE) {
+            throw new IllegalArgumentException("Checklist steps can be marked not needed only by the trial-decline flow");
+        }
         ChecklistItem item = checklistItemRepository.findById(itemId)
                 .orElseThrow(() -> new EntityNotFoundException("Checklist item not found: " + itemId));
         assertCanAccessWorkspace(item.getWorkspace().getId());
+
+        List<ChecklistItem> orderedSteps = checklistItemRepository.findByWorkspaceIdOrderBySortOrderAsc(item.getWorkspace().getId());
+        int currentIndex = -1;
+        for (int i = 0; i < orderedSteps.size(); i++) {
+            if (orderedSteps.get(i).getId().equals(itemId)) {
+                currentIndex = i;
+                break;
+            }
+        }
+        if (newStatus == ChecklistItem.ItemStatus.DONE) {
+            assertPreviousStepsResolved(orderedSteps, currentIndex);
+        } else if (newStatus == ChecklistItem.ItemStatus.PENDING) {
+            for (int i = currentIndex + 1; i < orderedSteps.size(); i++) {
+                if (orderedSteps.get(i).getStatus() != ChecklistItem.ItemStatus.PENDING) {
+                    throw new IllegalArgumentException("Reopen later checklist steps first, starting with: " + orderedSteps.get(i).getItemName());
+                }
+            }
+        }
 
         boolean postTrialContinuationStep = item.getItemName().equals("Partnership contract signed")
                 || item.getItemName().equals("First month payment received");
@@ -89,6 +129,12 @@ public class ChecklistItemService {
         }
 
         if (newStatus == ChecklistItem.ItemStatus.DONE
+                && TRIAL_STARTED_STEP.equals(item.getItemName())
+                && trialRepository.findByWorkspaceId(item.getWorkspace().getId()).isEmpty()) {
+            throw new IllegalArgumentException("Record the first ad delivery date and time before completing this step");
+        }
+
+        if (newStatus == ChecklistItem.ItemStatus.DONE
                 && "First month payment received".equals(item.getItemName())
                 && clientPaymentRepository.findByWorkspaceIdAndMonthNumber(
                         item.getWorkspace().getId(), 1)
@@ -108,7 +154,6 @@ public class ChecklistItemService {
             }
         }
 
-        // Checklist dependencies are intentionally not enforced yet, so steps can be completed in any order.
         User.Role role = currentPrincipal().getRole();
         boolean clientCanConfirm = item.getResponsibleParty() == ChecklistItem.ResponsibleParty.CLIENT
                 && role == User.Role.CLIENT;
@@ -146,6 +191,36 @@ public class ChecklistItemService {
             if (previousStatus != ChecklistItem.ItemStatus.DONE) notifyChecklistMilestone(saved, role);
         }
         return new ChecklistItemResponse(saved);
+    }
+
+    @Transactional
+    public void markPaidServiceStepsNotApplicable(UUID workspaceId) {
+        checklistItemRepository.findByWorkspaceIdOrderBySortOrderAsc(workspaceId).stream()
+                .filter(item -> "Partnership contract signed".equals(item.getItemName())
+                        || "First month payment received".equals(item.getItemName()))
+                .filter(item -> item.getStatus() != ChecklistItem.ItemStatus.DONE)
+                .forEach(item -> {
+                    item.setStatus(ChecklistItem.ItemStatus.NOT_APPLICABLE);
+                    item.setCompletedAt(null);
+                    item.setCompletedBy(null);
+                });
+    }
+
+    private int indexOf(List<ChecklistItem> items, String itemName) {
+        for (int i = 0; i < items.size(); i++) {
+            if (itemName.equals(items.get(i).getItemName())) return i;
+        }
+        return -1;
+    }
+
+    private void assertPreviousStepsResolved(List<ChecklistItem> orderedSteps, int currentIndex) {
+        for (int i = 0; i < currentIndex; i++) {
+            ChecklistItem previous = orderedSteps.get(i);
+            if (previous.getStatus() != ChecklistItem.ItemStatus.DONE
+                    && previous.getStatus() != ChecklistItem.ItemStatus.NOT_APPLICABLE) {
+                throw new IllegalArgumentException("Complete the previous checklist step first: " + previous.getItemName());
+            }
+        }
     }
 
     private void notifyChecklistMilestone(ChecklistItem item, User.Role actorRole) {

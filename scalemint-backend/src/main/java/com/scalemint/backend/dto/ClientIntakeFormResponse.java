@@ -38,8 +38,6 @@ public class ClientIntakeFormResponse {
 
     private final String domainAccessStatus;
     private final String domainAccessNotes;
-    private final String gbpAccessStatus;
-    private final String gbpAccessNotes;
     private final String publicBusinessName;
     private final String timeZone;
     private final String languages;
@@ -116,8 +114,6 @@ public class ClientIntakeFormResponse {
         this.gbpDescription = form.getGbpDescription();
         this.domainAccessStatus = form.getDomainAccessStatus();
         this.domainAccessNotes = form.getDomainAccessNotes();
-        this.gbpAccessStatus = form.getGbpAccessStatus();
-        this.gbpAccessNotes = form.getGbpAccessNotes();
         this.publicBusinessName = form.getPublicBusinessName();
         this.timeZone = form.getTimeZone();
         this.languages = form.getLanguages();

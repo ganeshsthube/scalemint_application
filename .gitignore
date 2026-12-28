@@ -16,6 +16,7 @@ scalemint-backend/target/
 # Local build checks and captured error output
 .build-check/
 *.err
+*.log
 
 # Documentation folder kept out of this repository
 docs/
@@ -31,5 +32,9 @@ scalemint-backend/secrets/
 .idea/
 .vscode/
 *.iml
+.project
+.classpath
+.settings/
+.claude/
 Thumbs.db
 .DS_Store

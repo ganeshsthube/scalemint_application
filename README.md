@@ -1,40 +1,58 @@
-# ScaleMint
+﻿# ScaleMint
 
-ScaleMint is an agency operations and client portal for Meta Ads and IT services. This folder is the current application workspace and should be used for ongoing development and deployment preparation.
+ScaleMint is an agency operations and client portal for Meta Ads and IT services.
 
-## Project layout
+## Repository layout
 
-- `scalemint-frontend/` — React + TypeScript + Vite application.
-- `scalemint-backend/` — Spring Boot API and database migrations.
-- `docs/DEVELOPER_HANDOFF.md` — domain model, application flows and API overview.
-- `docs/PRODUCT_IMPLEMENTATION_CHECKLIST.md` — product feature checklist.
-- `docs/DEPLOYMENT_READINESS.md` — deployment prerequisites and current gaps.
+- `scalemint-frontend/` - React, TypeScript, and Vite application.
+- `scalemint-backend/` — Java 21 and Spring Boot REST API, PostgreSQL migrations, and the local backend launcher.
+- `.github/workflows/ci.yml` — frontend and backend build checks for pull requests and pushes to `main`.
 
-The separate `ClaudePlayground/scalemint-backend` directory is an older standalone copy. Do not copy it over this workspace; see the deployment readiness document for the comparison.
+## Prerequisites
 
-## Local development
+- Java 21 and Maven
+- Node.js 22 and npm
+- PostgreSQL with a local `scalemint` database and application user
 
-1. Start PostgreSQL with the `scalemint` database and the configured application user.
-2. In `scalemint-backend`, run `./run-local.ps1`. It creates `.env` from the template on first run; fill in `DB_PASSWORD`, a stable high-entropy `JWT_SECRET`, `RESEND_API_KEY`, and a verified `RESEND_FROM_EMAIL`, then run it again. `.env` is git-ignored and loaded by Spring Boot. The launcher validates required settings without printing secret values and starts Spring Boot on port `8083`:
+## Run locally
 
-   ```powershell
-   .\run-local.ps1
-   ```
+Use two terminals. Start PostgreSQL first.
 
-3. In `scalemint-frontend`, install dependencies and start Vite:
+In the backend terminal:
 
-   ```powershell
-   npm install
-   npm run dev
-   ```
+```powershell
+cd scalemint-backend
+.\run-local.ps1
+```
 
-The local Google Sheets service-account file, if used, belongs under the ignored `scalemint-backend/secrets/` directory; `.env` points to its path. The current local Vite proxy setting is in the ignored `scalemint-frontend/.env.development.local`. Never commit secrets, client uploads, database dumps, generated build output, or local dependency caches.
+On the first run, the script creates `.env` from `.env.example` and exits. Set `DB_PASSWORD`, `JWT_SECRET`, `RESEND_API_KEY`, and `RESEND_FROM_EMAIL` in `.env`, then run the script again. The API listens on port `8083`.
+
+In the frontend terminal:
+
+```powershell
+cd scalemint-frontend
+npm ci
+$env:SCALEMINT_API_TARGET = 'http://127.0.0.1:8083'
+npm run dev -- --host 0.0.0.0 --port 5174
+```
+
+Open `http://localhost:5174`. The Vite development proxy sends `/api` requests to the backend.
+
+For Google Sheets sync, place the service-account JSON under the ignored `scalemint-backend/secrets/` directory and configure `GOOGLE_SHEETS_CREDENTIALS_FILE` in `.env`.
 
 ## Build
 
-- Frontend: `npm run build` from `scalemint-frontend`.
-- Backend: `mvn -DskipTests compile` from `scalemint-backend`.
+Run from the relevant project directory:
 
-## Deployment
+```powershell
+# Frontend
+npm ci
+npm run build
 
-Production has not been deployed. Select a hosting target before adding provider-specific manifests or CI/CD. Review [deployment readiness](docs/DEPLOYMENT_READINESS.md) for the production requirements and data-handling notes.
+# Backend
+mvn -DskipTests package
+```
+
+The GitHub Actions workflow currently checks builds; AWS deployment automation has not been added yet. Production uses `application-prod.yml` with Hibernate schema validation, so database schema changes must be applied through reviewed migrations.
+
+Never commit real `.env` files, service-account credentials, client uploads, database backups, local logs, `node_modules`, or generated build output.

@@ -55,4 +55,12 @@ mvn -DskipTests package
 
 The GitHub Actions workflow currently checks builds; AWS deployment automation has not been added yet. Production uses `application-prod.yml` with Hibernate schema validation, so database schema changes must be applied through reviewed migrations.
 
+## Production configuration notes
+
+- Set `SPRING_PROFILES_ACTIVE=prod`, `SPRING_DATASOURCE_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `FRONTEND_URL` in the hosting environment. Keep secrets in the host's secret configuration, not in GitHub source or a committed file.
+- The production profile uses private S3 object storage by default. Set `S3_BUCKET` and `S3_REGION`, and attach an EC2 instance role with only `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` on the application's bucket/prefix. The bucket must block public access; the application serves files through its authenticated API routes.
+- Local development keeps `STORAGE_MODE=local`. If production storage needs to be local temporarily, explicitly set `STORAGE_MODE=local` and mount a persistent disk at `UPLOAD_DIR`; instance-local ephemeral storage is not suitable for client files.
+- For a new PostgreSQL environment, follow `scalemint-backend/db/migrations/README.md`. Set `ADMIN_SEED_EMAIL` and a strong one-time `ADMIN_SEED_PASSWORD` for first boot, confirm the admin can sign in, then remove the password setting and restart. Do not copy local/test database rows into production.
+- AWS deployment workflows and infrastructure automation are still pending. The current GitHub Actions workflow validates builds only.
+
 Never commit real `.env` files, service-account credentials, client uploads, database backups, local logs, `node_modules`, or generated build output.

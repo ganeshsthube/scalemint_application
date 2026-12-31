@@ -5,9 +5,10 @@ import com.scalemint.backend.dto.CreateWorkspaceChatMessageRequest;
 import com.scalemint.backend.dto.WorkspaceChatMessageResponse;
 import com.scalemint.backend.dto.WorkspaceChatParticipantResponse;
 import com.scalemint.backend.service.WorkspaceChatService;
+import com.scalemint.backend.service.FileStorage;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,8 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 
@@ -35,6 +35,7 @@ import java.util.UUID;
 public class WorkspaceChatController {
 
     private final WorkspaceChatService chatService;
+    private final FileStorage fileStorage;
 
     @GetMapping("/members")
     public List<WorkspaceChatParticipantResponse> members(@PathVariable UUID workspaceId) {
@@ -68,9 +69,13 @@ public class WorkspaceChatController {
     @GetMapping("/attachments/{attachmentId}")
     public ResponseEntity<Resource> attachment(@PathVariable UUID workspaceId, @PathVariable UUID attachmentId) {
         var attachment = chatService.getAttachment(workspaceId, attachmentId);
-        Path path = Path.of(attachment.getFilePath());
-        Resource resource = new FileSystemResource(path);
-        if (!Files.exists(path)) return ResponseEntity.notFound().build();
+        if (!fileStorage.exists(attachment.getFilePath())) return ResponseEntity.notFound().build();
+        Resource resource;
+        try {
+            resource = new InputStreamResource(fileStorage.open(attachment.getFilePath()));
+        } catch (IOException exception) {
+            return ResponseEntity.notFound().build();
+        }
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(attachment.getMediaType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename(attachment.getOriginalFileName()).build().toString())

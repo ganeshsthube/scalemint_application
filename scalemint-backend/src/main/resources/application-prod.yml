@@ -9,6 +9,13 @@ spring:
       hibernate:
         format_sql: false
 
+app:
+  storage:
+    mode: ${STORAGE_MODE:s3}
+    s3:
+      region: ${S3_REGION:ap-south-1}
+      bucket: ${S3_BUCKET:}
+
 server:
   forward-headers-strategy: framework
   error:

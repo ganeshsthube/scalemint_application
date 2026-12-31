@@ -2,6 +2,12 @@
 
 Apply numbered scripts in order to the existing ScaleMint PostgreSQL database with `psql -v ON_ERROR_STOP=1 -f <script>`, using a database role authorized to create indexes. Run concurrent index scripts outside a transaction. Record the script name and applied date with the deployment. Verify that the new indexes are valid in `pg_index` after applying the script.
 
+## Fresh production database
+
+`000_fresh_database_schema.sql` is the schema-only bootstrap for a brand-new, empty database. It contains no application rows or credentials. Create the `scalemint_app` login role first, run `000_fresh_database_schema.sql` once as the database owner, then run `001` through `016` in order. Those numbered scripts bring the baseline up to the same feature level and are written to tolerate objects already present. Never run `000` against a database that already contains ScaleMint tables.
+
+The production profile uses Hibernate `ddl-auto: validate`; it will not create or alter tables. Keep schema changes in reviewed SQL migrations. For each later migration, grant the required table and sequence permissions to `scalemint_app` when the migration runs as a different database owner.
+
 Keep repository queries scoped to the authorized workspace before filtering or paging. Add an index migration when measured query plans show that an important query needs one. The existing Hibernate schema setup remains in use for Eclipse development. Baseline the complete schema in a migration tool before turning off automated schema updates in an existing environment.
 
 `007_client_team_members.sql` adds the `users.enabled` flag and invitation table for client-owned lead teammates. Apply this migration before deploying a build that enables client team invitations. Existing accounts default to enabled; deactivation preserves the account and history while immediately rejecting new authenticated requests.

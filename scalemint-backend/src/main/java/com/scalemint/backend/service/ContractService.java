@@ -17,7 +17,6 @@ import com.scalemint.backend.security.UserPrincipal;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -28,10 +27,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -52,9 +47,7 @@ public class ContractService {
     private final WorkspaceAssignmentRepository assignmentRepository;
     private final DocumentSigningService documentSigningService;
     private final WorkspaceLifecycleService lifecycleService;
-
-    @Value("${app.upload-dir}")
-    private String uploadDir;
+    private final FileStorage fileStorage;
 
     @Transactional
     public ContractResponse upload(UUID workspaceId, UUID checklistItemId, Contract.ContractType contractType, MultipartFile file) {
@@ -85,14 +78,9 @@ public class ContractService {
         if (!ALLOWED_EXTENSIONS.contains(extension.toLowerCase())) {
             throw new IllegalArgumentException("Agreement files must be PDF, Word, PNG, or JPEG (.pdf, .doc, .docx, .png, .jpg, .jpeg)");
         }
-        String storedName = UUID.randomUUID() + extension;
-
+        String storedName = "workspaces/" + workspaceId + "/agreements/" + UUID.randomUUID() + extension;
         try {
-            Path workspaceDir = Paths.get(uploadDir, workspaceId.toString());
-            Files.createDirectories(workspaceDir);
-            Path targetPath = workspaceDir.resolve(storedName);
-            file.transferTo(targetPath);
-            contract.setDocumentPath(targetPath.toString());
+            contract.setDocumentPath(fileStorage.store(storedName, file.getBytes(), file.getContentType()));
         } catch (IOException e) {
             throw new IllegalStateException("Failed to store contract document", e);
         }
@@ -151,13 +139,7 @@ public class ContractService {
         Contract contract = contractRepository.findById(contractId)
                 .orElseThrow(() -> new EntityNotFoundException("Contract not found: " + contractId));
         assertCanAccessWorkspace(contract.getWorkspace().getId());
-        Path documentPath;
-        try {
-            documentPath = Paths.get(resolveServedPath(contract)).toAbsolutePath().normalize();
-        } catch (RuntimeException exception) {
-            throw new EntityNotFoundException("The stored agreement file path is invalid. Restore the agreement from backup; do not upload it as a new agreement.");
-        }
-        if (!Files.isRegularFile(documentPath)) {
+        if (!fileStorage.exists(resolveServedPath(contract))) {
             throw new EntityNotFoundException("The stored agreement file is missing. Restore its signed copy from backup; do not upload it as a new agreement.");
         }
         return contract;
@@ -165,19 +147,14 @@ public class ContractService {
 
     public InputStream openFileStream(Contract contract) {
         try {
-            return Files.newInputStream(Paths.get(resolveServedPath(contract)));
+            return fileStorage.open(resolveServedPath(contract));
         } catch (IOException e) {
             throw new IllegalStateException("Failed to read contract document", e);
         }
     }
 
     public String probeContentType(Contract contract) {
-        try {
-            String type = Files.probeContentType(Paths.get(resolveServedPath(contract)));
-            return type != null ? type : "application/octet-stream";
-        } catch (IOException e) {
-            return "application/octet-stream";
-        }
+        return fileStorage.contentType(resolveServedPath(contract));
     }
 
     // Once a signature has been burned into a copy of the document, that's what everyone
@@ -233,7 +210,10 @@ public class ContractService {
 
     private String burnSignatureIntoCopy(Contract contract, List<SignaturePlacementRequest> placements) {
         try {
-            byte[] original = Files.readAllBytes(Paths.get(contract.getDocumentPath()));
+            byte[] original;
+            try (InputStream input = fileStorage.open(contract.getDocumentPath())) {
+                original = input.readAllBytes();
+            }
             String extension = extensionOf(contract.getOriginalFileName());
             byte[] signedBytes;
             if (extension.equalsIgnoreCase("pdf")) {
@@ -243,22 +223,21 @@ public class ContractService {
             } else {
                 return null;
             }
-            Path originalPath = Paths.get(contract.getDocumentPath());
-            Path signedPath = originalPath.resolveSibling("signed-" + UUID.randomUUID() + "-" + originalPath.getFileName());
+            String signedPath = "workspaces/" + contract.getWorkspace().getId() + "/agreements/signed-"
+                    + UUID.randomUUID() + (extension.isBlank() ? "" : "." + extension);
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCompletion(int status) {
                     if (status == STATUS_ROLLED_BACK) {
                         try {
-                            Files.deleteIfExists(signedPath);
+                            fileStorage.delete(signedPath);
                         } catch (IOException e) {
                             log.warn("Could not clean up a rolled-back signature file for contract {}", contract.getId(), e);
                         }
                     }
                 }
             });
-            Files.write(signedPath, signedBytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            return signedPath.toString();
+            return fileStorage.store(signedPath, signedBytes, fileStorage.contentType(contract.getDocumentPath()));
         } catch (IOException e) {
             throw new IllegalStateException("Failed to save signed document", e);
         }

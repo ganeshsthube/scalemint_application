@@ -25,7 +25,6 @@ import com.scalemint.backend.repository.ChatReadStateRepository;
 import com.scalemint.backend.security.UserPrincipal;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -38,9 +37,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.time.Instant;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,9 +57,7 @@ public class WorkspaceChatService {
     private final WorkspaceAssignmentRepository assignmentRepository;
     private final UserRepository userRepository;
     private final NotificationService notificationService;
-
-    @Value("${app.upload-dir}")
-    private String uploadDir;
+    private final FileStorage fileStorage;
 
     private static final int MAX_IMAGE_COUNT = 4;
     private static final long MAX_IMAGE_SIZE = 3L * 1024 * 1024;
@@ -182,12 +176,12 @@ public class WorkspaceChatService {
         ensureReadState(peer.getId(), personConversationKey(author.getId()), Instant.now());
         PrivateChatMessage saved = privateMessageRepository.save(PrivateChatMessage.builder()
                 .senderId(author.getId()).recipientId(peer.getId()).authorName(displayName(author)).body(body).build());
-        List<Path> storedFiles = new ArrayList<>();
+        List<String> storedFiles = new ArrayList<>();
         try {
             for (MultipartFile upload : uploads) savePrivateImage(saved, upload, storedFiles);
             saved = privateMessageRepository.save(saved);
         } catch (RuntimeException exception) {
-            storedFiles.forEach(path -> { try { Files.deleteIfExists(path); } catch (IOException ignored) { } });
+            storedFiles.forEach(key -> { try { fileStorage.delete(key); } catch (IOException ignored) { } });
             throw exception;
         }
         notificationService.notifyAll(List.of(peer), "New message from " + displayName(author), "/chat/direct/" + author.getId());
@@ -266,13 +260,13 @@ public class WorkspaceChatService {
             }
         }
         WorkspaceChatMessage saved = messageRepository.save(message);
-        List<Path> storedFiles = new ArrayList<>();
+        List<String> storedFiles = new ArrayList<>();
         try {
             for (MultipartFile image : uploads) saveImage(saved, image, storedFiles);
             saved = messageRepository.save(saved);
         } catch (RuntimeException exception) {
-            storedFiles.forEach(path -> {
-                try { Files.deleteIfExists(path); } catch (IOException ignored) { }
+            storedFiles.forEach(key -> {
+                try { fileStorage.delete(key); } catch (IOException ignored) { }
             });
             throw exception;
         }
@@ -339,7 +333,7 @@ public class WorkspaceChatService {
         return "PERSON:" + participantId;
     }
 
-    private void savePrivateImage(PrivateChatMessage message, MultipartFile upload, List<Path> storedFiles) {
+    private void savePrivateImage(PrivateChatMessage message, MultipartFile upload, List<String> storedFiles) {
         if (upload.getSize() > MAX_IMAGE_SIZE) throw new IllegalArgumentException("Each image must be 3 MB or smaller");
         try {
             byte[] bytes = upload.getBytes();
@@ -354,13 +348,11 @@ public class WorkspaceChatService {
             String first = message.getSenderId().toString().compareTo(message.getRecipientId().toString()) < 0
                     ? message.getSenderId().toString() : message.getRecipientId().toString();
             String second = first.equals(message.getSenderId().toString()) ? message.getRecipientId().toString() : message.getSenderId().toString();
-            Path directory = Paths.get(uploadDir, "private-chat", first + "_" + second);
-            Files.createDirectories(directory);
-            Path filePath = directory.resolve(UUID.randomUUID() + extension);
-            Files.write(filePath, bytes);
-            storedFiles.add(filePath);
+            String filePath = "private-chat/" + first + "_" + second + "/" + UUID.randomUUID() + extension;
+            String storedKey = fileStorage.store(filePath, bytes, mediaType);
+            storedFiles.add(storedKey);
             message.getAttachments().add(PrivateChatAttachment.builder().message(message).originalFileName(originalName)
-                    .mediaType(mediaType).sizeBytes(bytes.length).filePath(filePath.toString()).build());
+                    .mediaType(mediaType).sizeBytes(bytes.length).filePath(storedKey).build());
         } catch (IOException exception) {
             throw new IllegalStateException("Could not save chat image", exception);
         }
@@ -400,7 +392,7 @@ public class WorkspaceChatService {
         return body == null || body.isBlank() ? (attachmentCount > 1 ? "Photos" : "Photo") : body;
     }
 
-    private void saveImage(WorkspaceChatMessage message, MultipartFile upload, List<Path> storedFiles) {
+    private void saveImage(WorkspaceChatMessage message, MultipartFile upload, List<String> storedFiles) {
         if (upload.getSize() > MAX_IMAGE_SIZE) throw new IllegalArgumentException("Each image must be 3 MB or smaller");
         try {
             byte[] bytes = upload.getBytes();
@@ -412,14 +404,12 @@ public class WorkspaceChatService {
                 default -> throw new IllegalArgumentException("Only JPG, PNG, and WebP images are supported");
             };
             String originalName = safeOriginalName(upload.getOriginalFilename(), extension);
-            Path directory = Paths.get(uploadDir, message.getWorkspace().getId().toString(), "chat");
-            Files.createDirectories(directory);
-            Path filePath = directory.resolve(UUID.randomUUID() + extension);
-            Files.write(filePath, bytes);
-            storedFiles.add(filePath);
+            String filePath = "workspaces/" + message.getWorkspace().getId() + "/chat/" + UUID.randomUUID() + extension;
+            String storedKey = fileStorage.store(filePath, bytes, mediaType);
+            storedFiles.add(storedKey);
             message.getAttachments().add(WorkspaceChatAttachment.builder()
                     .message(message).originalFileName(originalName).mediaType(mediaType)
-                    .sizeBytes(bytes.length).filePath(filePath.toString()).build());
+                    .sizeBytes(bytes.length).filePath(storedKey).build());
         } catch (IOException exception) {
             throw new IllegalStateException("Could not save chat image", exception);
         }

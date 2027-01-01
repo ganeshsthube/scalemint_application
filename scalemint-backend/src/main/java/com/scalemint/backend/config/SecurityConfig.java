@@ -19,11 +19,13 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.net.URI;
 import java.util.List;
 
 @Configuration
@@ -65,22 +67,34 @@ public class SecurityConfig {
     // Scoped only to /api/webhooks/** - every other endpoint still requires the SPA's own origin
     // and a JWT, so this doesn't loosen anything else.
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource corsConfigurationSource(
+            @Value("${app.frontend-url:http://localhost:5173}") String frontendUrl) {
+        URI frontendUri = URI.create(frontendUrl);
+        String frontendOrigin = frontendUri.getScheme() + "://" + frontendUri.getAuthority();
+
+        CorsConfiguration frontendCors = new CorsConfiguration();
+        frontendCors.setAllowedOrigins(List.of(frontendOrigin));
+        frontendCors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        frontendCors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        frontendCors.setExposedHeaders(List.of("X-Refreshed-Token"));
+
         CorsConfiguration webhookCors = new CorsConfiguration();
         webhookCors.setAllowedOriginPatterns(List.of("*"));
         webhookCors.setAllowedMethods(List.of("POST"));
         webhookCors.setAllowedHeaders(List.of("Content-Type"));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", frontendCors);
         source.registerCorsConfiguration("/api/webhooks/**", webhookCors);
         return source;
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain filterChain(
+            HttpSecurity http, CorsConfigurationSource corsConfigurationSource) throws Exception {
         http
             .csrf(csrf -> csrf.disable())
-            .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+            .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             // Without this, Spring Security's default entry point returns 403 for a missing/expired
             // token same as it does for a valid-token-wrong-role request, so the frontend (which only

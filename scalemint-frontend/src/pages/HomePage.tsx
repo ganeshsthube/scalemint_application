@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { API_BASE_URL } from '../lib/api';
 import { INQUIRIES_PATH, INQUIRY_SERVICES } from '../lib/inquiries';
 import './HomePage.css';
 
@@ -37,7 +38,7 @@ function InquiryForm({ service, onServiceChange }: { service: string; onServiceC
     setStatus('sending');
     try {
       const fields = Object.fromEntries(new FormData(form));
-      const response = await fetch(`/api${INQUIRIES_PATH}`, {
+      const response = await fetch(`${API_BASE_URL}${INQUIRIES_PATH}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fields),

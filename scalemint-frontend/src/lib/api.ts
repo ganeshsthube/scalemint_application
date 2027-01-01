@@ -2,8 +2,13 @@ import axios from 'axios';
 import { loginPath } from './loginNavigation';
 import { AUTH_TOKEN_KEY, clearStoredAuth } from './authStorage';
 
+const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+export const API_BASE_URL = configuredApiBaseUrl
+  ? configuredApiBaseUrl.replace(/\/+$/, '')
+  : '/api';
+
 export const api = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
 });
 
 export interface CollectionPage<T> {

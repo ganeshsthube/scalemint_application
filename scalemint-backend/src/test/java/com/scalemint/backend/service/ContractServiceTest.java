@@ -32,7 +32,7 @@ class ContractServiceTest {
     private final TrialRepository trials = mock(TrialRepository.class);
     private final ContractService service = new ContractService(contracts, mock(BusinessWorkspaceRepository.class),
             items, mock(UserRepository.class), trials, mock(WorkspaceAssignmentRepository.class), documents,
-            mock(WorkspaceLifecycleService.class));
+            mock(WorkspaceLifecycleService.class), mock(FileStorage.class));
 
     @AfterEach
     void clearAuthentication() {
